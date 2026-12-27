@@ -16,5 +16,11 @@
     "repo": "CBOC-Vita-Lab/galaxy-vita",
     "about": "Native PS Vita port of the Wii platformer.",
     "needs": "Your own Wii USA disc (RMGE01: ISO, RVZ, WBFS or extracted folder)"
+  },
+  {
+    "name": "Super Smash Bros. Melee HD",
+    "repo": "CBOC-Vita-Lab/melee-hd",
+    "about": "Native PS Vita port of the GameCube fighter, with online play.",
+    "needs": "Your own GameCube USA 1.02 disc (GALE01: ISO, RVZ or extracted folder)"
   }
 ]
