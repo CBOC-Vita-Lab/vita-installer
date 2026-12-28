@@ -10,9 +10,9 @@ Putting a game on a PS Vita used to mean FTP apps, folder hunting and a lot of g
 
 <p align="center"><b><a href="https://github.com/CBOC-Vita-Lab/vita-installer/releases/latest">Download the latest version</a></b> · <a href="#how-to-use-it">How to use it</a> · <a href="CHANGELOG.md">What's new</a> · <a href="#help">Help</a></p>
 
-## New In Version 2.3.1
+## New In Version 2.4
 
-**Bring any Vita homebrew.** The CBOC list is a shortcut, not a requirement. Drop another developer's VPK, open a release ZIP or folder, or paste a GitHub link. If a port needs extra game data, follow its guide unless it includes [installer instructions](docs/release-format.md). A VPK alone can't tell the installer how to convert every game's data.
+**Bring your own Vita homebrew.** The CBOC list is a shortcut, not a requirement. Open a VPK or release ZIP, drop a folder, or paste a GitHub link. When there are several builds, pick the one you want. [Installing other developers' games](#other-developers-games)
 
 If GitHub temporarily limits searches, the installer can still find CBOC releases through their public download pages. For other projects, paste the direct VPK or ZIP link instead.
 
@@ -66,13 +66,23 @@ For Wii and GameCube, choose a disc image or an extracted folder. For VitAdhoc, 
 
 1. **Download** the file for your computer from the [latest release](https://github.com/CBOC-Vita-Lab/vita-installer/releases/latest) and open it. It opens in your web browser.
 2. **On your Vita, open VitaShell and press SELECT.** The installer finds it by itself.
-3. **Pick a game.** Click **Get** next to a CBOC game, drop in a `.vpk` or `.zip`, or paste a GitHub link.
+3. **Pick a game.** Drop in a `.vpk` or `.zip`, paste a GitHub link, or click **Get** next to a listed game.
 4. **Add what it asks for,** like your own game disc. Choose a file or a folder, or just drag it onto the line.
 5. **Press Install.** That's it.
 
 <p align="center"><img src="docs/img/game.png" width="640" alt="A game ready to install: it asks for your own disc and the shader compiler, with an Artwork button"></p>
 
 **First launch:** on a Mac, right-click the app and choose **Open** ([more help](docs/mac-open.md)). On Windows, if a blue "Windows protected your PC" box appears, click **More info > Run anyway**.
+
+### Other Developers' Games
+
+1. **Open the port.** Drag its VPK, release ZIP or folder into the installer, or enter a GitHub project such as `TheOfficialFloW/VitaShell`. Pick the VPK or install ZIP for PS Vita, not the source code. Direct download links work too.
+2. **Check the developer's instructions.** A self-contained app needs nothing else. If the developer ships [a setup file](docs/release-format.md), follow the prompts. A VPK alone can't tell the installer how to prepare every game's assets.
+3. **For separate game data**, extract the files on your computer first. On the app's **Game data** row, drop the extracted folder or click **Add folder**. If the guide specifies `ux0:data/mygame/`, choose the folder containing the files and use `mygame` as the destination. Check the summary before pressing **Install**.
+
+Only missing files are added for manual data. **Detach folder** cancels that selection without deleting anything. For ports that need a different location, special conversion, plugins or replacement files, use the author's guide. The installer doesn't turn an arbitrary disc or PC game into a Vita port.
+
+**Browse games** reopens the list while you have games queued. The last eight GitHub projects you added are stored locally. Removing a recent entry doesn't uninstall anything.
 
 ### Change a Game's Artwork
 
@@ -147,9 +157,9 @@ Already have the file? Press **Choose** instead, and pick `libshacccg.suprx`, or
 
 | File | What it is |
 | --- | --- |
-| `CBOC-Vita-Installer-2.3.1-mac.zip` | The Mac app, for Intel and Apple Silicon |
-| `CBOC-Vita-Installer-2.3.1-windows-x64.exe` / `-x86.exe` / `-arm64.exe` | Windows: most PCs, older or 32-bit PCs, and ARM PCs |
-| `CBOC-Vita-Installer-2.3.1-linux-amd64.tar.gz` / `-arm64.tar.gz` | Linux |
+| `CBOC-Vita-Installer-2.4-mac.zip` | The Mac app, for Intel and Apple Silicon |
+| `CBOC-Vita-Installer-2.4-windows-x64.exe` / `-x86.exe` / `-arm64.exe` | Windows: most PCs, older or 32-bit PCs, and ARM PCs |
+| `CBOC-Vita-Installer-2.4-linux-amd64.tar.gz` / `-arm64.tar.gz` | Linux |
 | `SHA256SUMS.txt` | Checksums, if you want to check your download |
 
 ## For Developers
@@ -158,7 +168,7 @@ Already have the file? Press **Choose** instead, and pick `libshacccg.suprx`, or
 | --- | --- |
 | [Ideas for later](docs/ROADMAP.md) | Features we'd like to add, such as custom loading screens |
 | [Release format](docs/release-format.md) | How a Vita release tells the installer what it needs, including converting the player's files |
-| Build and test | `go test ./...`, then `scripts/build.sh 2.3.1` (Go 1.20.14) |
+| Build and test | `go test ./...`, then `scripts/build.sh 2.4` (Go 1.20.14) |
 
 The app is one Go program with a plain HTML page in `ui/`. The code is in `internal/`.
 

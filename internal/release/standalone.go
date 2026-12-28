@@ -47,10 +47,9 @@ func standalone(app *vita.App, path, source string, folder bool) (*Release, erro
 		recipe.OptionalInputs = []cbocInput{{ID: "shader", Kind: "shader-compiler"}}
 		r.Notes = "Use your USA 1.02 ISO. The on-device AOT version also needs kubridge. For the desktop build, choose Get in the catalog."
 	default:
-		if folder {
-			r.Copies = defaultCopies(r.Root)
-			r.finish()
-		}
+		// A single selected VPK must not inherit folders from Downloads.
+		// Folder loads assign unambiguous data after seeing all apps.
+		r.ManualData = true
 		r.addShaderNeed()
 		return r, nil
 	}

@@ -66,6 +66,7 @@ type item struct {
 	local, remote string
 	size          int64
 	onlyIfMissing bool
+	extra         bool // optional third-party data, staged before publishing the final name
 	image         bool // never replace an existing unrecognised disc image
 	app           bool
 	owned         bool   // shipped in the release (not the player's own files)
@@ -139,8 +140,31 @@ func Run(ctx context.Context, r *release.Release, opt Options) (*Result, error) 
 		items = append(items, got...)
 		cleanup = append(cleanup, tmp...)
 	}
+	implicitRoot := ""
+	if r.PreserveBundled {
+		var err error
+		implicitRoot, err = filepath.EvalSymlinks(r.Root)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, b := range r.Copies {
-		items = append(items, item{local: b.Local, remote: b.Remote, size: b.Size, owned: true})
+		if r.PreserveBundled {
+			it, err := extraItem(b, implicitRoot, opt.Drive)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, it)
+		} else {
+			items = append(items, item{local: b.Local, remote: b.Remote, size: b.Size, owned: true})
+		}
+	}
+	for _, b := range r.ExtraData {
+		it, err := extraItem(b, r.ExtraRoot, opt.Drive)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, it)
 	}
 	// Protected paths (saves, settings) are never overwritten by the
 	// release's own files; files the player chose go where they asked.
@@ -676,11 +700,25 @@ func compare(ctx context.Context, t target, items []item, known map[string]strin
 		return nil, 0, fmt.Errorf("lost contact with the Vita: %v", firstErr)
 	}
 	var todo []item
+	folded := map[string]map[string]bool{}
 	skipped := 0
 	var mk []string
 	for _, it := range items {
 		l := got[path.Dir(it.remote)]
 		size, ok := l.files[path.Base(it.remote)]
+		if it.onlyIfMissing {
+			dir := path.Dir(it.remote)
+			if folded[dir] == nil {
+				folded[dir] = map[string]bool{}
+				for name := range l.files {
+					folded[dir][strings.ToLower(strings.TrimSuffix(name, "/"))] = true
+				}
+			}
+			if folded[dir][strings.ToLower(path.Base(it.remote))] {
+				skipped++
+				continue
+			}
+		}
 		if ok && size >= 0 && (it.onlyIfMissing || size == it.size) && (it.hash == "" || known[it.remote] == it.hash) {
 			skipped++
 			continue
@@ -778,8 +816,8 @@ func send(ctx context.Context, t target, items []item, report func(Progress)) er
 			current.Store(path.Base(it.remote))
 			progress := func(n int64) { atomic.AddInt64(&done, n) }
 			var err error
-			if ft, ok := t.(*ftpTarget); ok && it.image {
-				err = ft.putImage(ctx, w, it, progress)
+			if ft, ok := t.(*ftpTarget); ok && (it.image || it.extra) {
+				err = ft.putNew(ctx, w, it, progress)
 			} else {
 				err = t.put(ctx, w, it.local, it.remote, progress)
 			}

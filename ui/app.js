@@ -149,9 +149,17 @@
         esc(g.titleId) + (g.release ? ' · ' + esc(g.release) : '') + (g.update ? ' · new: ' + esc(g.latest) : '') + '</span></div>' +
         (g.update ? '<button class="btn small primary" data-get="' + esc(g.repo) + '">Update</button>' : '') + '</div>';
     });
-    $('catalog').innerHTML = (h ? '<div class="muted small" style="width:100%;margin-bottom:4px">CBOC releases</div>' + h : '') +
-      (mine ? '<div class="muted small" style="width:100%;margin:10px 0 4px">Also on your Vita</div>' + mine : '');
+    var recent = (S.recent || []).map(function (g) {
+      return '<div class="tile"><div class="t"><div>' + esc(g.name) + '</div><span>' + esc(g.repo) + '</span></div>' +
+        '<button class="btn small" data-get="' + esc(g.repo) + '">Get</button>' +
+        '<button class="x" data-forget="' + esc(g.repo) + '" title="Remove from recent projects" aria-label="Forget ' + esc(g.repo) + '">×</button></div>';
+    }).join('');
+    $('recent').hidden = !recent;
+    var sections = (h ? '<h2>CBOC releases</h2>' + h : '') + (mine ? '<h2>Also on your Vita</h2>' + mine : '');
+    if (sections !== lastCatalog) { lastCatalog = sections; $('catalog').innerHTML = sections; }
+    if (recent !== lastRecent) { lastRecent = recent; $('recent').innerHTML = '<h2>Recent GitHub projects</h2>' + recent; }
   }
+  var lastCatalog, lastRecent;
 
   var artNames = { icon: 'bubble icon', background: 'background', logo: 'logo' };
   var typeHelp = {
@@ -165,6 +173,7 @@
 
   function itemBytes(it) {
     var n = ((it.app && it.app.size) || 0) + (it.bundledBytes || 0);
+    if (it.gameData) n += it.gameData.bytes;
     (it.inputs || []).forEach(function (x) { if (x.state === 'ok') n += x.bytes || 0; });
     return n;
   }
@@ -179,6 +188,7 @@
     if (it.tag) meta.push(esc(it.tag));
     else if (it.version) meta.push('v' + esc(it.version));
     if (it.installed && !it.same && it.onVita && it.onVita !== it.tag && it.status !== 'done') meta.push('replaces ' + esc(it.onVita));
+    if (it.repo) meta.push(projectLink(it.repo, it.repo));
     meta.push(size(itemBytes(it)));
     var iconSrc = it.art && it.art.custom && it.art.slots && it.art.slots.icon ? 'api/artpreview?slot=icon&v=' + it.art.seq + '&id=' : 'api/icon?id=';
     var icon = app.titleId ? '<img class="icon" src="' + base + iconSrc + esc(it.id) + '" alt="">' : '<div class="icon ph">VPK</div>';
@@ -227,6 +237,14 @@
       });
       h += '</div>';
     }
+    if (it.manualData && it.status !== 'done') {
+      var data = it.gameData;
+      var summary = data ? data.folder + ' → ' + data.destination + ' · ' + data.files + (data.files === 1 ? ' file' : ' files') + ' · ' + size(data.bytes) : 'Optional · For ports with a separate data folder';
+      h += '<div class="need' + (data ? ' ok' : '') + '" data-drop-item="' + esc(it.id) + '" data-drop-input="manual-data">' +
+        '<div class="st">' + (data ? '✓' : '') + '</div><div class="nt"><div>Game data</div><span>' + esc(summary) + '</span></div>' +
+        (busy ? '' : '<button class="btn small" data-folder="' + esc(it.id) + '">' + (data ? 'Edit folder' : 'Add folder') + '</button>') + '</div>';
+    }
+    if (it.preserveBundled && it.bundledBytes) h += '<p class="note">Bundled data · ' + size(it.bundledBytes) + ' · Existing files will be kept</p>';
     if (app.titleId && it.art && it.art.preview) {
       var a = it.art, v = '&v=' + a.seq;
       var from = {};
@@ -333,6 +351,7 @@
   // Apps without a usable icon get a placeholder tile.
   document.addEventListener('error', function (e) {
     var t = e.target;
+    if (t && t.tagName === 'IMG' && t.closest && t.closest('.thumbs')) { t.hidden = true; return; }
     if (t && t.id === 'jobIcon') { if (t.src.indexOf('logo.png') < 0) t.src = 'logo.png'; return; }
     if (t && t.tagName === 'IMG' && t.className === 'icon') {
       var ph = document.createElement('div');
@@ -350,7 +369,13 @@
     task();
     var items = S.items || [];
     $('add').className = 'drop' + (items.length ? ' compact' : '');
-    $('dropTitle').textContent = items.length ? 'Add more' : 'Drop a Vita game here';
+    $('dropTitle').textContent = items.length ? 'Add more' : 'Add a Vita game or app';
+    $('url').placeholder = items.length ? 'GitHub or file link' : 'GitHub link, owner/repo or direct download';
+    if (!items.length) browseOpen = false;
+    $('library').hidden = !!items.length && !browseOpen;
+    $('browse').hidden = !items.length;
+    $('browse').setAttribute('aria-expanded', String(!$('library').hidden));
+    $('browse').textContent = browseOpen ? 'Hide games' : 'Browse games';
     var key = JSON.stringify([items, !!S.vita, S.vita && S.vita.companion, !!S.drive, S.library, S.shader]);
     if (key !== lastItems) { lastItems = key; $('items').innerHTML = items.map(itemCard).join(''); }
     dock();
@@ -489,10 +514,86 @@
   });
 
   // ---- actions ----
+  var browseOpen = false, pending = null, dataItem = null;
+  function projectLink(repo, text) {
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return esc(text);
+    return '<a class="linkish" href="https://github.com/' + esc(repo) + '" target="_blank" rel="noopener noreferrer">' + esc(text) + '</a>';
+  }
+  $('browse').onclick = function () { browseOpen = !browseOpen; render(); if (browseOpen) $('library').scrollIntoView({block: 'nearest'}); };
+
+  function getProject(url) {
+    localNotice = null;
+    $('urlSubmit').disabled = true;
+    api('url', { url: url }).then(function (j) {
+      $('urlSubmit').disabled = false;
+      if (!j || !j.ok) return;
+      if (!j.choices) { if ($('url').value.trim() === url) $('url').value = ''; browseOpen = false; render(); return; }
+      pending = j;
+      pending.source = url;
+      $('packageRepo').innerHTML = projectLink(j.repo, j.repo) + ' · ' + esc(j.tag);
+      $('packageError').textContent = '';
+      $('packages').innerHTML = j.choices.map(function (file, i) {
+        var kind = /\.vpk$/i.test(file.name) ? 'Vita app' : /^(gamefiles|data|assets|files)[-_.]/i.test(file.name) ? 'Extra files' : 'ZIP archive';
+        if (kind === 'Extra files' && j.choices.some(function (f) { return /\.vpk$/i.test(f.name); }) &&
+            file.browser_download_url.indexOf('https://github.com/' + j.repo + '/releases/download/') === 0) {
+          return '<a class="btn asset" href="' + esc(file.browser_download_url) + '" target="_blank" rel="noopener noreferrer"><b>' + esc(file.name) + '</b><span class="muted small">Download extra files</span></a>';
+        }
+        return '<button type="button" class="btn asset" data-package="' + i + '"><b>' + esc(file.name) + '</b><span class="muted small">' + kind + (file.size ? ' · ' + size(file.size) : '') + '</span></button>';
+      }).join('');
+      $('packageSheet').hidden = false;
+      $('packages').firstElementChild.focus();
+    });
+  }
+  function selectPackage(i) {
+    var job = pending;
+    if (!job || !job.choices[i] || job.busy) return;
+    job.busy = true;
+    $('packageError').textContent = '';
+    $('packages').hidden = true;
+    $('packageTitle').textContent = 'Downloading…';
+    api('selectrelease', { url:job.repo, label:job.tag, input:job.choices[i].name }).then(function (j) {
+      job.busy = false;
+      $('packages').hidden = false;
+      $('packageTitle').textContent = 'Choose a download';
+      if (job !== pending) return;
+      if (!j || !j.ok) { $('packageError').textContent = (j && j.error) || 'Download failed'; return; }
+      if ($('url').value.trim() === job.source) $('url').value = '';
+      localNotice = null; browseOpen = false; closeSheets(); render();
+    });
+  }
+  function editData(id) {
+    dataItem = (S.items || []).filter(function (it) { return it.id === id; })[0];
+    if (!dataItem) return;
+    var d = dataItem.gameData;
+    $('dataTitle').textContent = d ? 'Edit game data' : 'Add game data';
+    $('dataGame').textContent = dataItem.name + (d ? ' · ' + d.folder : '');
+    $('destination').value = d && d.destination !== 'ux0:data/' + d.folder ? d.destination.slice('ux0:data/'.length) : '';
+    $('dataSubmit').textContent = d ? 'Save' : 'Choose folder';
+    $('dataPick').hidden = $('detach').hidden = !d;
+    $('dataError').textContent = '';
+    $('dataSheet').hidden = false;
+    $('destination').focus();
+  }
+  function dataAction(action) {
+    var current = dataItem;
+    if (!current) return;
+    $('dataError').textContent = '';
+    api(action,{ kind:'folder', item:current.id, input:'manual-data', label:$('destination').value.trim() }).then(function (j) {
+      if (current !== dataItem || (j && j.cancelled)) return;
+      if (!j || !j.ok) { $('dataError').textContent = (j && j.error) || 'Folder not added.'; return; }
+      localNotice = null; closeSheets(); render();
+    });
+  }
+  $('dataForm').onsubmit = function (e) { e.preventDefault(); dataAction(dataItem && dataItem.gameData ? 'datapath' : 'pick'); };
+  $('dataPick').onclick = function () { dataAction('pick'); };
+  $('detach').onclick = function () { dataAction('cleardata'); };
   document.addEventListener('click', function (e) {
     var t = e.target.closest ? e.target.closest('button') : null;
     if (!t) return;
     var d = t.dataset;
+    if (d.forget) { api('forgetrepo', { url: d.forget }); return; }
+    if (d.package !== undefined) { selectPackage(+d.package); return; }
+    if (d.folder) { editData(d.folder); return; }
     if (d.art) { openArt(d.art); return; }
     if (d.slot) { art.slot = d.slot; renderArtBody(); renderArtPreview(); return; }
     if (d.source) {
@@ -515,7 +616,7 @@
     else if (d.shaderprep !== undefined) api('shaderprep');
     else if (d.shadercheck !== undefined) api('shadercheck');
     else if (d.allowItem) api('input', { item: d.allowItem, input: d.allowInput, path: 'yes' });
-    else if (d.get) { api('url', { url: 'https://github.com/' + d.get }); }
+    else if (d.get) { getProject('https://github.com/' + d.get); }
     else if (d.open) api('open', { url: d.open });
     else if (d.selfupdate !== undefined) {
       updating = true; render();
@@ -543,14 +644,18 @@
   $('urlForm').onsubmit = function (e) {
     e.preventDefault();
     var v = $('url').value.trim();
-    if (v) api('url', { url: v }).then(function (j) { if (j && j.ok) $('url').value = ''; });
+    if (v) getProject(v);
   };
   $('hostForm').onsubmit = function (e) {
     e.preventDefault();
     var v = $('host').value.trim();
     if (v) api('connect', { host: v }).then(function (j) { if (j && j.ok) closeSheets(); });
   };
-  function closeSheets() { $('connSheet').hidden = true; $('artSheet').hidden = true; }
+  function closeSheets() {
+    $('connSheet').hidden = $('artSheet').hidden = $('packageSheet').hidden = $('dataSheet').hidden = true;
+    pending = dataItem = null;
+  }
+  ['packageSheet','dataSheet'].forEach(function (id) { $(id).onclick = function (e) { if (e.target === $(id)) closeSheets(); }; });
   $('connSheet').addEventListener('click', function (e) { if (e.target === $('connSheet')) closeSheets(); });
   $('artSheet').addEventListener('click', function (e) { if (e.target === $('artSheet')) closeSheets(); });
   $('artReset').onclick = function () { artSet({ item: art.item, input: 'all' }); };
@@ -579,6 +684,12 @@
     overlay.hidden = true;
     var row = e.target.closest ? e.target.closest('[data-drop-item]') : null;
     if (!$('artSheet').hidden) row = { dataset: { dropItem: art.item, dropInput: 'art:' + art.slot } }; // a picture for the artwork
+    if (!$('dataSheet').hidden && dataItem) row = { dataset: {dropItem:dataItem.id, dropInput:'manual-data', destination:$('destination').value.trim()} };
+    else if (row && row.dataset.dropInput === 'manual-data') {
+      var item = S.items.filter(function (it) { return it.id === row.dataset.dropItem; })[0];
+      var old = item && item.gameData;
+      if (old && old.destination !== 'ux0:data/' + old.folder) row = {dataset:{dropItem:item.id,dropInput:'manual-data',destination:old.destination.slice('ux0:data/'.length)}};
+    }
     Array.prototype.forEach.call(document.querySelectorAll('.need.dragover'), function (n) { n.classList.remove('dragover'); });
     var dt = e.dataTransfer, list = [];
     for (var i = 0; i < dt.files.length; i++) {
@@ -587,6 +698,11 @@
     }
     list.reduce(function (p, x) {
       return p.then(function () {
+        if (row && row.dataset.dropInput === 'manual-data' && (!x.entry || !x.entry.isDirectory || list.length !== 1)) {
+          if (!$('dataSheet').hidden) $('dataError').textContent = 'Drop one extracted folder here.';
+          else showNotice('Drop one extracted folder on the Game data row.', true);
+          return;
+        }
         return x.entry && x.entry.isDirectory ? uploadFolder(x.entry, row) : upload(x.file, row);
       });
     }, Promise.resolve()).then(function () { clientTask = null; render(); });
@@ -629,6 +745,7 @@
       });
       var q = 'folder=' + encodeURIComponent(entry.name) + '&count=' + files.length;
       if (row) q += '&item=' + encodeURIComponent(row.dataset.dropItem) + '&input=' + encodeURIComponent(row.dataset.dropInput);
+      if (row && row.dataset.destination) q += '&destination=' + encodeURIComponent(row.dataset.destination);
       return new Promise(function (ok, fail) {
         var xhr = new XMLHttpRequest();
         xhr.open('POST', base + 'api/upload?' + q);
@@ -645,8 +762,8 @@
       });
     }).then(function (j) {
       clientTask = null;
-      if (j && j.error) showNotice(j.error, true);
-      else if (j && j.ok) { localNotice = null; render(); }
+      if (j && j.error) { showNotice(j.error, true); if (!$('dataSheet').hidden) $('dataError').textContent = j.error; }
+      else if (j && j.ok) { if (row && row.dataset.dropInput === 'manual-data') closeSheets(); localNotice = null; render(); }
       else showNotice('Could not read the folder ' + entry.name + '.', true);
     }).catch(function () { clientTask = null; showNotice('Could not read the folder ' + entry.name + '.', true); });
   }

@@ -206,13 +206,15 @@ func releasePage(raw string) []string {
 	return repoPattern.FindStringSubmatch(raw)
 }
 
-// AddURL downloads a release from a GitHub repository or a direct link.
-func (a *App) AddURL(ctx context.Context, raw string) error {
+// AddURL opens a project or direct link. Multiple plausible packages
+// require an explicit selection, pinned to the release we just inspected.
+func (a *App) AddURL(ctx context.Context, raw string) (map[string]interface{}, error) {
 	if err := a.beginLoad(); err != nil {
-		return err
+		return nil, err
 	}
 	defer a.endLoad()
-	raw = strings.TrimSpace(raw)
+	a.pending = nil
+	raw = normalizeLink(raw)
 	repoName, tagName := "", ""
 	if m := downloadPattern.FindStringSubmatch(raw); m != nil {
 		repoName, tagName = m[1]+"/"+m[2], m[3]
@@ -227,11 +229,11 @@ func (a *App) AddURL(ctx context.Context, raw string) error {
 		rel, err := lookupRelease(ctx, api, owner+"/"+repo, tag)
 		a.update(func(s *State) { s.Task = nil })
 		if err != nil {
-			return fmt.Errorf("could not load %s/%s: %w", owner, repo, err)
+			return nil, fmt.Errorf("could not load %s/%s: %w", owner, repo, err)
 		}
-		return a.addRelease(ctx, owner+"/"+repo, rel)
+		return a.openProject(ctx, owner+"/"+repo, rel)
 	}
-	return a.fetch(ctx, asset{URL: raw}, "", repoName, tagName)
+	return nil, a.fetch(ctx, asset{URL: raw}, "", repoName, tagName)
 }
 
 type asset struct {

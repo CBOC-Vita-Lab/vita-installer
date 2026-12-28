@@ -206,7 +206,27 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, name string) {
 	case "add":
 		reply(w, a.Add(body.Path))
 	case "url":
-		reply(w, a.AddURL(context.Background(), body.URL))
+		result, err := a.AddURL(context.Background(), body.URL)
+		replyJSON(w, result, err)
+	case "selectrelease":
+		reply(w, a.chooseRelease(context.Background(), body.URL, body.Label, body.Input))
+	case "forgetrepo":
+		reply(w, a.forgetRepo(body.URL))
+	case "cleardata":
+		reply(w, a.SetGameData(body.Item, "", ""))
+	case "datapath":
+		a.mu.Lock()
+		it := a.findItem(body.Item)
+		var source string
+		if it != nil && it.GameData != nil {
+			source = it.GameData.root
+		}
+		a.mu.Unlock()
+		if source == "" {
+			reply(w, errors.New("choose a data folder first"))
+			return
+		}
+		reply(w, a.SetGameData(body.Item, source, body.Label))
 	case "pick":
 		// Native file dialog; the chosen path goes to a release or an input.
 		prompt := "Choose a Vita app (.vpk) or release ZIP"
@@ -215,6 +235,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, name string) {
 		}
 		if body.Input != "" {
 			prompt = "Choose the file for this game"
+		}
+		if body.Input == "manual-data" {
+			prompt = "Choose the folder containing the game data"
 		}
 		if strings.HasPrefix(body.Input, "art:") {
 			prompt = "Choose a picture (PNG or JPEG)"
@@ -230,10 +253,12 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, name string) {
 			return
 		}
 		if p == "" {
-			reply(w, nil)
+			replyJSON(w, map[string]interface{}{"cancelled": true}, nil)
 			return
 		}
-		if strings.HasPrefix(body.Input, "art:") {
+		if body.Input == "manual-data" {
+			reply(w, a.SetGameData(body.Item, p, body.Label))
+		} else if strings.HasPrefix(body.Input, "art:") {
 			reply(w, a.SetArt(r.Context(), body.Item, strings.TrimPrefix(body.Input, "art:"), p, "", ""))
 		} else if body.Input != "" {
 			reply(w, a.SetInput(body.Item, body.Input, p))
@@ -383,7 +408,9 @@ func (s *Server) uploadFolder(r *http.Request) error {
 		return errors.New("unexpected end of folder upload")
 	}
 	p := filepath.Join(group, root)
-	if input := q.Get("input"); input != "" {
+	if q.Get("input") == "manual-data" {
+		err = s.App.SetGameData(q.Get("item"), p, q.Get("destination"))
+	} else if input := q.Get("input"); input != "" {
 		err = s.App.setInput(q.Get("item"), input, p, true)
 	} else {
 		err = s.App.Add(p)

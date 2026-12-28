@@ -13,7 +13,9 @@ import (
 // An update that changes a bundled file without changing its size must still
 // send it, and the receipt must say which release is installed.
 func TestUpdateSendsSameSizeChanges(t *testing.T) {
-	rel, dir := makeRelease(t, false)
+	// A declared release owns its bundled files. Undeclared third-party
+	// data is add-only: see TestImplicitDataNeverReplacesSaves.
+	rel, dir := makeRelease(t, true)
 	vroot := filepath.Join(dir, "vita")
 	v, err := fakevita.Start(vroot, true, false)
 	if err != nil {
