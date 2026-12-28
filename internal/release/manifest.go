@@ -410,11 +410,16 @@ func LooksLikeManifest(file string) bool {
 		_, dest := probe["destinations"]
 		return inputs || dest
 	}
-	_, needs := probe["needs"]
-	_, vpk := probe["vpk"]
-	_, cp := probe["copy"]
-	_, build := probe["build"]
-	return needs || vpk || cp || build
+	// Project metadata often has an unrelated "build" number or a
+	// "copy" string. Only guess at a renamed Vita release by its shape.
+	if _, ok := probe["vpk"]; ok {
+		return true
+	}
+	if bytes.HasPrefix(probe["needs"], []byte("[")) || bytes.HasPrefix(probe["copy"], []byte("[")) {
+		return true
+	}
+	var build map[string]json.RawMessage
+	return json.Unmarshal(probe["build"], &build) == nil && (build["kit"] != nil || build["from"] != nil)
 }
 
 // AppOf returns what a release file says about its app: file name, SHA-256

@@ -1,5 +1,20 @@
 # What's New
 
+## Version 2.4 — December 28, 2026
+
+**Your game doesn't have to be on the list.** Drop a Vita homebrew app, release ZIP or folder into the installer. Or paste a GitHub link, even just `owner/repo`.
+
+- **Choose the right build.** If a developer publishes several VPKs or release ZIPs, pick the one you want by filename and size. Recent GitHub projects stay on this computer for next time.
+- **Add game data separately.** Open a standalone VPK and select **Add folder**. Check the file count, size and destination under `ux0:data/` before installing. Change the folder name to match the port's instructions if needed.
+- **Keep your saves.** Manually attached data and data bundled without an install recipe only fill in missing files. Existing files stay put. If a ZIP contains several apps, ambiguous data isn't copied to all of them.
+- **Queue more games.** Browse the catalog and recent projects without removing the game you just added.
+
+**Missing a game or an update?** If GitHub temporarily limits release searches, the installer now checks CBOC's public release downloads and verifies them against the published checksums.
+
+For other projects, direct VPK and ZIP links still work when repository search is unavailable.
+
+Coming from 2.2 or earlier? This includes 2.3's smaller downloads, direct disc transfers and new game support. If your old installer can't find the update, download the file for your computer below.
+
 ## Version 2.3 — December 28, 2026
 
 **Smaller downloads and fewer repeat transfers.** When a supported release includes a verified app and matching setup file, **Get** can skip the full source ZIP. The installer checks cached downloads before using them again.

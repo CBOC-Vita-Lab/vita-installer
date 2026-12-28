@@ -31,6 +31,7 @@ type Item struct {
 	Result    *install.Result `json:"result,omitempty"`
 	Launched  bool            `json:"launched,omitempty"`
 	Art       *ArtInfo        `json:"art,omitempty"`
+	GameData  *GameData       `json:"gameData,omitempty"`
 }
 
 // Job is the running installation.
@@ -51,6 +52,7 @@ type Task struct {
 
 // State is everything the page shows.
 type State struct {
+	Recent    []RecentEntry  `json:"recent"`
 	Version   string         `json:"version"`
 	OS        string         `json:"os"`
 	Vitas     []device.Vita  `json:"vitas"`
@@ -76,7 +78,9 @@ type State struct {
 
 // App owns the state. All methods are safe for concurrent use.
 type App struct {
-	bg        sync.WaitGroup // background refreshes (tests wait for them)
+	recentMu  sync.Mutex
+	pending   *releaseChoices // protected by the load reservation
+	bg        sync.WaitGroup  // background refreshes (tests wait for them)
 	mu        sync.Mutex
 	st        State
 	cache     string
@@ -103,6 +107,7 @@ func NewApp(version, cache, config string) *App {
 	a.st.Catalog = builtinCatalog()
 	os.MkdirAll(cache, 0o755)
 	os.MkdirAll(config, 0o755)
+	a.loadRecent()
 	var saved settingsFile
 	if b, err := os.ReadFile(filepath.Join(config, "settings.json")); err == nil {
 		json.Unmarshal(b, &saved)
@@ -619,7 +624,12 @@ func (a *App) Install(onlyID string) error {
 	var queue []queued
 	for _, it := range a.st.Items {
 		if (onlyID == "" || it.ID == onlyID) && (it.Status == "ready" || it.Status == "failed" || (onlyID != "" && it.Status == "done")) {
-			queue = append(queue, queued{it, snapshot(it.Release)})
+			rel := snapshot(it.Release)
+			if it.GameData != nil && rel.ManualData {
+				rel.ExtraRoot = it.GameData.root
+				rel.ExtraData = append([]release.Bundled(nil), it.GameData.inventory...)
+			}
+			queue = append(queue, queued{it, rel})
 			it.Status, it.Error, it.Result = "queued", "", nil
 		}
 	}
@@ -638,21 +648,32 @@ func (a *App) Install(onlyID string) error {
 				s.Job = &Job{ItemID: it.ID, Name: it.Name, Index: i, Count: len(queue), Progress: install.Progress{Phase: "prepare", Text: "Starting", ETA: -1}}
 			})
 			var last time.Time
-			res, err := install.Run(ctx, next.rel, install.Options{
-				Vita: v, Drive: drive, Cache: filepath.Join(a.cache, "work"),
-				OnProgress: func(p install.Progress) {
-					if p.Phase == "send" && time.Since(last) < 200*time.Millisecond {
-						return
-					}
-					last = time.Now()
-					a.update(func(s *State) {
-						if s.Job != nil {
-							s.Job.Progress = p
+			var checked *GameData
+			var err error
+			if next.rel.ExtraRoot != "" {
+				checked, err = checkDataSelection(next.rel)
+			}
+			var res *install.Result
+			if err == nil {
+				res, err = install.Run(ctx, next.rel, install.Options{
+					Vita: v, Drive: drive, Cache: filepath.Join(a.cache, "work"),
+					OnProgress: func(p install.Progress) {
+						if p.Phase == "send" && time.Since(last) < 200*time.Millisecond {
+							return
 						}
-					})
-				},
-			})
+						last = time.Now()
+						a.update(func(s *State) {
+							if s.Job != nil {
+								s.Job.Progress = p
+							}
+						})
+					},
+				})
+			}
 			a.update(func(s *State) {
+				if checked != nil {
+					it.GameData = checked
+				}
 				if err != nil {
 					it.Status = "failed"
 					if ctx.Err() != nil {

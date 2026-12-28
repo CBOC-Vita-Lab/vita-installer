@@ -5,12 +5,12 @@ The installer works with any VPK. It handles a release ZIP or folder like this:
 | In the release | Goes to |
 | --- | --- |
 | any `*.vpk` | installed as an app (several VPKs = several apps) |
-| `data/…` next to the VPK | `ux0:data/…` |
-| `ux0/…` next to the VPK | `ux0:…` (but never `ux0:tai` or `ux0:app`) |
-| `ur0/data/…` next to the VPK | `ur0:data/…` |
+| `data/mygame/…` or `ux0/data/mygame/…` next to a VPK in a ZIP or selected folder | `ux0:data/mygame/…`, missing files only |
 | everything else (readme, source, licenses) | not copied |
 
-Updates only send what changed. The installer keeps a small record of each install on the Vita (`ux0:data/cboc-installer/installed/TITLEID.json`) with a hash of every file the release shipped, so a changed file is sent even when its size stayed the same, and unchanged files are skipped. The player's own files (discs, ISOs) are skipped when the same size is already there. If the app uses vitaGL (it mentions `libshacccg` or `vitagl`), the installer checks the Vita for `ur0:data/libshacccg.suprx` and asks for it when it's missing. It looks in both places games load it from (`ur0:data/` and `ur0:data/external/`), and a file under 64 KB counts as damaged.
+For packages with no manifest, the installer leaves existing data alone. If several apps share the folder, name each data folder after the app's title ID (or its name without spaces). Ambiguous data is skipped. A single VPK selected on its own does not import adjacent folders. The player can attach a folder manually instead.
+
+Use an explicit manifest for managed updates. Its bundled files are tracked in `ux0:data/cboc-installer/installed/TITLEID.json`, so changes are detected even if the size stays the same. Use `keep` to protect player files and set `copy` explicitly to control what is transferred. The installer checks for the shader compiler on the Vita if the app uses vitaGL.
 
 ## vita-install.json
 

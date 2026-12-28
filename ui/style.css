@@ -22,7 +22,7 @@ body {
 }
 button, input { font: inherit; color: inherit; }
 b { font-weight: 600; }
-h1 { font-size: 24px; margin: 10px 0 4px; letter-spacing: -0.01em; }
+h1 { font-size: 24px; margin: 10px 0 4px; }
 h2 { font-size: 19px; margin: 0; }
 h3 { font-size: 15px; margin: 0 0 6px; }
 p { margin: 0 0 10px; }
@@ -66,7 +66,7 @@ kbd { font: 600 12px/1 inherit; border: 1px solid var(--line); border-bottom-wid
 .banner > span { flex: 1; }
 .banner button { margin-left: 12px; }
 
-main { max-width: 860px; margin: 0 auto; padding: 18px 20px; }
+main { max-width: 860px; margin: 0 auto; padding: 18px 20px 125px; }
 
 .drop {
   border: 2px dashed #36434a; border-radius: 20px; padding: 26px 20px 22px; text-align: center;
@@ -100,9 +100,10 @@ main { max-width: 860px; margin: 0 auto; padding: 18px 20px; }
 .btn.big { padding: 13px 30px; font-size: 16px; border-radius: 12px; }
 .btn[disabled] { opacity: 0.4; cursor: default; transform: none; }
 
-.catalog { margin-top: 18px; display: flex; flex-wrap: wrap; justify-content: center; }
-.tile { display: flex; align-items: center; text-align: left; margin: 5px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; max-width: 400px; }
-.tile .t { flex: 1; margin-right: 12px; }
+.catalog, #recent { margin-top: 18px; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 330px),1fr)); gap: 10px; }
+#library h2 { grid-column: 1 / -1; font-size: 16px; margin: 4px 0; }
+.tile { display: flex; align-items: center; text-align: left; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.tile .t { flex: 1; margin-right: 12px; min-width: 0; overflow-wrap: anywhere; }
 .tile .t div { font-weight: 600; }
 .tile .t span { color: var(--muted); font-size: 12.5px; display: block; }
 .tile .t span.badge { display: inline-block; font-size: 11px; }
@@ -228,3 +229,39 @@ main { max-width: 860px; margin: 0 auto; padding: 18px 20px; }
 .drop-art.dragover { border-color: var(--mint); }
 .linkish { border: 0; background: none; color: var(--mint); padding: 0; font: inherit; cursor: pointer; text-decoration: underline; }
 ol.small { font-size: 13.5px; padding-left: 20px; }
+#browse { margin-left: 10px; }
+#library { scroll-margin-top:80px; }
+#packages .asset { min-height:44px; }
+#packageRepo, #dataGame { margin-top:6px; }
+#dataForm .row { margin-top:16px; }
+.path-entry { display:flex; align-items:center; border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:6px 0; background:var(--bg); }
+.path-entry:focus-within { border-color:var(--mint); }
+.path-entry span { color:var(--mint); }
+.path-entry input { min-width:0; flex:1; background:none; border:0; padding:0; outline:0; }
+.form-error { color:var(--coral); margin:10px 0; overflow-wrap:anywhere; }
+.asset { display:flex; align-items:center; justify-content:space-between; text-align:left; width:100%; margin-top:8px; }
+.asset b { overflow-wrap:anywhere; min-width:0; }
+a.asset { box-sizing:border-box; text-decoration:none; }
+.asset span { flex:none; max-width:46%; margin-left:10px; text-align:right; }
+.meta, .need .nt, #packageRepo, #dataGame, .banner span { overflow-wrap:anywhere; }
+#dataForm .row { row-gap:8px; }
+@media (max-width: 640px) {
+  .drop.compact .url { flex:1 0 100%; min-width:0; margin:10px 0 0; }
+  .drop.compact .row { flex-wrap:wrap; row-gap:6px; }
+  #browse { margin:8px 0 0; }
+  .drop { padding:16px 10px; }
+  .drop .row .btn { padding:8px 11px; }
+  .need { flex-wrap:wrap; row-gap:8px; }
+  .need .nt { flex-basis:calc(100% - 42px); }
+  .need .btn:first-of-type { margin-left:34px; }
+  .art-row .nt { flex-basis:calc(100% - 125px); }
+  .card-title h2 { white-space:normal; overflow-wrap:anywhere; }
+  .brand { font-size:14px; flex-wrap:wrap; }
+  .brand img { width:26px; height:26px; margin-right:6px; }
+  .pill { min-width:0; max-width:45%; }
+  #connText { overflow:hidden; text-overflow:ellipsis; }
+  .sheet { padding:10px; }
+  .sheet-card { padding:16px; }
+  .dock .btn { flex-shrink:0; padding:12px; }
+  .dock-text { font-size:13px; }
+}

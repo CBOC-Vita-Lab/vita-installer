@@ -45,12 +45,11 @@ func (a *App) discover(ctx context.Context, api string) {
 		requested++
 		go func(i int) {
 			g := rollout[i]
-			var rel ghRelease
 			ready := false
-			if err := getJSON(ctx, api+g.Repo+"/releases/latest", &rel); err == nil && rel.Tag != "" && !rel.Draft && !rel.Prerelease {
+			if rel, err := lookupRelease(ctx, api+g.Repo+"/releases/latest", g.Repo, ""); err == nil && rel.Tag != "" && !rel.Draft && !rel.Prerelease {
 				found := map[string]bool{}
 				for _, entry := range rel.Assets {
-					if entry.Size > 0 && entry.URL == "https://github.com/"+g.Repo+"/releases/download/"+rel.Tag+"/"+entry.Name {
+					if (entry.Size > 0 || entry.Digest != "") && entry.URL == "https://github.com/"+g.Repo+"/releases/download/"+rel.Tag+"/"+entry.Name {
 						found[entry.Name] = true
 					}
 				}

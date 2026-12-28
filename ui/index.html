@@ -22,22 +22,49 @@
       <div class="drop-icon" aria-hidden="true">
         <svg viewBox="0 0 48 48" width="44" height="44"><path d="M24 6v24m0 0l-9-9m9 9l9-9" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 32v6a4 4 0 004 4h24a4 4 0 004-4v-6" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>
       </div>
-      <h1 id="dropTitle">Drop a Vita game here</h1>
-      <p class="muted">Any <b>.vpk</b>, release <b>.zip</b> or folder. Drop several at once to install them together.</p>
+      <h1 id="dropTitle">Add a Vita game or app</h1>
+      <p class="muted">Homebrew from any developer · VPK, release ZIP or folder</p>
       <div class="row center">
         <button id="pickFile" class="btn primary" type="button">Choose file</button>
         <button id="pickFolder" class="btn" type="button">Choose folder</button>
       </div>
       <form id="urlForm" class="url" autocomplete="off">
-        <input id="url" type="url" placeholder="…or paste a GitHub link" aria-label="GitHub or download link">
-        <button class="btn" type="submit">Get</button>
+        <input id="url" type="text" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="GitHub link, owner/repo or direct download" aria-label="GitHub project or download link" required>
+        <button id="urlSubmit" class="btn" type="submit">Get</button>
       </form>
-      <div id="catalog" class="catalog"></div>
+      <button class="btn ghost small" id="browse" aria-controls="library" aria-expanded="true" type="button">Browse games</button>
     </div>
   </section>
 
   <section id="items" class="items" aria-live="polite"></section>
+  <section id="library">
+    <div id="recent" hidden></div>
+    <div id="catalog" class="catalog"></div>
+  </section>
 </main>
+
+<div id="packageSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="packageTitle">
+  <div class="sheet-card">
+    <div class="row between"><h2 id="packageTitle">Choose a download</h2><button class="x" data-close type="button" aria-label="Close">×</button></div>
+    <p id="packageRepo" class="muted small"></p>
+    <div id="packages" class="choices"></div>
+    <div id="packageError" class="form-error" role="alert"></div>
+  </div>
+</div>
+
+<div id="dataSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="dataTitle">
+  <div class="sheet-card">
+    <div class="row between"><h2 id="dataTitle">Game data</h2><button class="x" data-close type="button" aria-label="Close">×</button></div>
+    <p id="dataGame" class="muted"></p>
+    <form id="dataForm" autocomplete="off">
+      <label class="small" for="destination">Destination folder on Vita</label>
+      <div class="path-entry"><span>ux0:data/</span><input id="destination" type="text" placeholder="Same as source folder" maxlength="64" spellcheck="false"></div>
+      <p class="muted small">Only missing files will be added. Existing files stay on your Vita.</p>
+      <div id="dataError" class="form-error" role="alert"></div>
+      <div class="row end"><button type="button" class="btn ghost" id="detach">Detach folder</button><button type="button" class="btn" id="dataPick">Change folder</button><button type="submit" id="dataSubmit" class="btn primary">Choose folder</button></div>
+    </form>
+  </div>
+</div>
 
 <footer id="dock" class="dock" hidden>
   <div id="dockText" class="dock-text"></div>
