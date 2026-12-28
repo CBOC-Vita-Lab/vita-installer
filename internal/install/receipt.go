@@ -26,6 +26,8 @@ const ReceiptDir = Staging + "/installed"
 
 // Receipt describes an installed release.
 type Receipt struct {
+	GameFile    string            `json:"gameFile,omitempty"` // image name only, never a local path
+	GameBytes   int64             `json:"gameBytes,omitempty"`
 	Name        string            `json:"name"`
 	TitleID     string            `json:"titleId"`
 	Version     string            `json:"version,omitempty"` // the app's own version (param.sfo)

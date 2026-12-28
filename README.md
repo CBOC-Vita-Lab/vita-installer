@@ -10,21 +10,23 @@ Putting a game on a PS Vita used to mean FTP apps, folder hunting and a lot of g
 
 <p align="center"><b><a href="https://github.com/CBOC-Vita-Lab/vita-installer/releases/latest">Download the latest version</a></b> · <a href="#how-to-use-it">How to use it</a> · <a href="CHANGELOG.md">What's new</a> · <a href="#help">Help</a></p>
 
-## New In Version 2.2
+## New In Version 2.3
 
-**The missing Galaxy disc picker is back.** Some downloads only included the app, so all you saw was a box for the shader compiler. The installer now recognizes the game inside the VPK and asks for the right files.
+**Less to download, less to copy.** For supported games, **Get** now downloads the checked VPK and its setup file instead of the entire source ZIP. The installer checks its cached copy before downloading again. Open it again after a new game launches to refresh the catalog.
 
 | Pick a game | What to bring |
 | --- | --- |
 | **Super Mario Galaxy** | Wii USA (`RMGE01`). The installer converts your game files. HD textures are optional. |
 | **Mario Strikers Charged** | Wii USA Rev 1 (`R4QE01`). You can also add your own HD texture pack. |
-| **Super Smash Bros. Melee HD** | GameCube USA 1.02 (`GALE01`). Versions 1.00 and 1.01 won't work. |
-| **Infected** | PSP USA 1.02 (`ULUS-10054`). Choose **Get** to build it on your computer from your own ISO. |
+| **Super Smash Bros. Melee HD** | GameCube USA 1.02 (`GALE01`). A full-size ISO can go straight to the Vita. Versions 1.00 and 1.01 won't work. |
+| **Infected** | PSP USA 1.02 (`ULUS-10054`). Choose **Get** for the desktop build, or open the AOT VPK for on-device setup with kubridge. |
 | **VitAdhoc** | Nothing to start. Add your own Game Boy, SNES, NES, WonderSwan or Sega cartridge games. |
 
 For Wii and GameCube, choose a disc image or an extracted folder. For VitAdhoc, copy Sega CD games and ambiguous `.bin` files manually using the [VitAdhoc guide](https://github.com/CBOC-Vita-Lab/vitadhoc/blob/main/INSTALL.md).
 
 ## Recent Highlights
+
+- **Game file selection** (2.2): Galaxy, Melee and Strikers ask for the right disc even if all you downloaded was a VPK.
 
 - **Automatic artwork refresh** (2.1): use your screenshots and Galaxy's title picture without reinstalling. Pictures you set yourself stay put.
 
@@ -111,7 +113,11 @@ Already have the file? Press **Choose** instead, and pick `libshacccg.suprx`, or
 
 ## Help
 
-**I only see the shader compiler for Galaxy.** Update to 2.2, remove the card from the installer window and click **Get** again. This doesn't uninstall anything from your Vita. Choose your own Wii USA disc on the game row, not the shader row.
+**I only see the shader compiler for Galaxy.** Update the installer, remove the card from the installer window and click **Get** again. This doesn't uninstall anything from your Vita. Choose your own Wii USA disc on the game row, not the shader row.
+
+**My game isn't listed.** New releases show up once the public downloads are ready. If your connection is down or GitHub asks you to wait, open the game's install ZIP from your computer instead.
+
+**Which game files do I select?** Use the game row, not the shader row. For GameCube folders, select the directory containing `sys` and `files`. For supported Xbox 360 Arcade releases, choose the base package or the original folder containing `default.xex`. Don't use a title update or a folder the Vita already converted. Leave at least 1 GiB free after the transfer for first-time setup.
 
 **VitaShell didn't confirm the install.** Check LiveArea first. If the game is already there, try launching it. Otherwise open the VPK at the path shown in the installer and press **X** in VitaShell.
 
@@ -137,9 +143,9 @@ Already have the file? Press **Choose** instead, and pick `libshacccg.suprx`, or
 
 | File | What it is |
 | --- | --- |
-| `CBOC-Vita-Installer-2.2-mac.zip` | The Mac app, for Intel and Apple Silicon |
-| `CBOC-Vita-Installer-2.2-windows-x64.exe` / `-x86.exe` / `-arm64.exe` | Windows: most PCs, older or 32-bit PCs, and ARM PCs |
-| `CBOC-Vita-Installer-2.2-linux-amd64.tar.gz` / `-arm64.tar.gz` | Linux |
+| `CBOC-Vita-Installer-2.3-mac.zip` | The Mac app, for Intel and Apple Silicon |
+| `CBOC-Vita-Installer-2.3-windows-x64.exe` / `-x86.exe` / `-arm64.exe` | Windows: most PCs, older or 32-bit PCs, and ARM PCs |
+| `CBOC-Vita-Installer-2.3-linux-amd64.tar.gz` / `-arm64.tar.gz` | Linux |
 | `SHA256SUMS.txt` | Checksums, if you want to check your download |
 
 ## For Developers
@@ -148,7 +154,7 @@ Already have the file? Press **Choose** instead, and pick `libshacccg.suprx`, or
 | --- | --- |
 | [Ideas for later](docs/ROADMAP.md) | Features we'd like to add, such as custom loading screens |
 | [Release format](docs/release-format.md) | How a Vita release tells the installer what it needs, including converting the player's files |
-| Build and test | `go test ./...`, then `scripts/build.sh 2.2` (Go 1.20.14) |
+| Build and test | `go test ./...`, then `scripts/build.sh 2.3` (Go 1.20.14) |
 
 The app is one Go program with a plain HTML page in `ui/`. The code is in `internal/`.
 

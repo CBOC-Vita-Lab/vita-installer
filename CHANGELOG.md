@@ -1,5 +1,17 @@
 # What's New
 
+## Version 2.3 — December 28, 2026
+
+**Smaller downloads and fewer repeat transfers.** When a supported release includes a verified app and matching setup file, **Get** can skip the full source ZIP. The installer checks cached downloads before using them again.
+
+- **Melee HD:** A standard USA 1.02 ISO can go straight to the Vita. The installer also recognizes an existing full-size ISO in the current and older Melee folders.
+- **GameCube:** New game setups accept a disc image or extracted folder, check the game ID, and only send the game files the port expects. Compatible compressed images stay compressed.
+- **Xbox 360 Arcade:** Choose a supported base package or original extracted folder. The installer checks the layout before copying. The Vita handles first-time setup.
+- **Infected:** The standalone VPK now gets the same USA 1.02 disc check as the desktop builder.
+- **More reliable updates:** Switching Vitas clears old file checks. Queued installs keep the files you selected, and downloads, installs and shader setup no longer start over one another.
+
+New catalog entries appear as their public releases become available. Restart the installer to refresh the list. You don't need to uninstall any games.
+
 ## Version 2.2 — December 28, 2026
 
 **Only seeing the shader compiler for Super Mario Galaxy?** Update the installer and open the game again. You can now choose your Wii disc and optional HD textures even when the release only has a VPK, as happened with Galaxy 3.2.3.

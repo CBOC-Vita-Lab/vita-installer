@@ -66,6 +66,7 @@ type item struct {
 	local, remote string
 	size          int64
 	onlyIfMissing bool
+	image         bool // never replace an existing unrecognised disc image
 	app           bool
 	owned         bool   // shipped in the release (not the player's own files)
 	hash          string // SHA-1 of files the release itself ships (compared with the receipt)
@@ -125,11 +126,15 @@ func Run(ctx context.Context, r *release.Release, opt Options) (*Result, error) 
 
 	// 2. Prepare the player's files.
 	var items []item
+	var gameImage *item
 	var cleanup []string
 	for _, in := range r.Inputs {
 		got, tmp, err := prepareInput(ctx, in, r.Root, opt, t, report)
 		if err != nil {
 			return nil, err
+		}
+		if (in.Type == release.NeedNHL || in.Type == release.NeedParty) && len(got) == 1 {
+			gameImage = &got[0]
 		}
 		items = append(items, got...)
 		cleanup = append(cleanup, tmp...)
@@ -218,7 +223,7 @@ func Run(ctx context.Context, r *release.Release, opt Options) (*Result, error) 
 	report(Progress{Phase: "check", Text: "Checking what is already on your Vita", ETA: -1})
 	all := append(appItems, items...)
 	for i := range all {
-		if all[i].app || all[i].owned {
+		if all[i].app || all[i].owned || all[i].image {
 			h, err := fileHash(all[i].local)
 			if err != nil {
 				return nil, err
@@ -230,6 +235,14 @@ func Run(ctx context.Context, r *release.Release, opt Options) (*Result, error) 
 	rc.Icon = vpkIcon(vpk)
 	rc.Build = buildHash(r)
 	prev := readReceipt(ctx, t, r.TitleID)
+	if prev != nil && prev.TitleID != r.TitleID {
+		prev = nil
+	}
+	if gameImage != nil {
+		rc.GameFile, rc.GameBytes = path.Base(gameImage.remote), gameImage.size
+	} else if prev != nil {
+		rc.GameFile, rc.GameBytes = prev.GameFile, prev.GameBytes
+	}
 	var known map[string]string
 	if prev != nil {
 		known = prev.Files
@@ -447,15 +460,27 @@ func prepareInput(ctx context.Context, in *release.Input, releaseRoot string, op
 		return nil, nil, nil
 	}
 	switch in.Type {
+	case release.NeedNHL, release.NeedParty:
+		files, err := preparePort(in, t)
+		return files, nil, err
 	case release.NeedWiiDisc, release.NeedGCDisc:
 		d, err := prep.IdentifyDisc(in.Path)
 		if err != nil {
 			return nil, nil, err
 		}
+		if err := prep.CheckDisc(d, in.GameID, in.Revision); err != nil {
+			return nil, nil, err
+		}
 		root := d.Root
 		var tmp []string
 		if !d.Folder {
-			st, _ := os.Stat(in.Path)
+			st, err := os.Stat(in.Path)
+			if err != nil {
+				return nil, nil, err
+			}
+			if directMelee(in, st.Size()) && !t.exists(in.To) && (opt.Drive != "" || (!t.exists("uma0:data/melee-hd/game") && !t.exists("imc0:data/melee-hd/game"))) {
+				return []item{{local: in.Path, remote: "ux0:data/melee-hd/GALE01.iso", size: st.Size(), image: true}}, nil, nil
+			}
 			out := filepath.Join(opt.Cache, "discs", d.GameID+"-"+shortHash(fmt.Sprintf("%s|%d|%d", in.Path, st.Size(), st.ModTime().UnixNano())))
 			if r, err := prep.FindExtractedRoot(out); err == nil {
 				root = r
@@ -483,9 +508,6 @@ func prepareInput(ctx context.Context, in *release.Input, releaseRoot string, op
 				}
 			}
 			tmp = append(tmp, out)
-			if err := prep.CheckDisc(&prep.Disc{GameID: d.GameID, Revision: d.Revision}, in.GameID, in.Revision); err != nil {
-				return nil, nil, err
-			}
 		}
 		if len(in.Verify) > 0 {
 			report(Progress{Phase: "prepare", Text: "Checking your game files", ETA: -1})
@@ -666,6 +688,13 @@ func compare(ctx context.Context, t target, items []item, known map[string]strin
 		if ok && size < 0 {
 			return nil, 0, fmt.Errorf("%s is a folder on the Vita, but a file is needed there", it.remote)
 		}
+		if it.image {
+			for name := range l.files {
+				if strings.EqualFold(name, path.Base(it.remote)) {
+					return nil, 0, fmt.Errorf("another game image is already at %s. Back it up and move it before replacing it", it.remote)
+				}
+			}
+		}
 		todo = append(todo, it)
 		mk = append(mk, it.remote)
 	}
@@ -747,7 +776,13 @@ func send(ctx context.Context, t target, items []item, report func(Progress)) er
 				return
 			}
 			current.Store(path.Base(it.remote))
-			err := t.put(ctx, w, it.local, it.remote, func(n int64) { atomic.AddInt64(&done, n) })
+			progress := func(n int64) { atomic.AddInt64(&done, n) }
+			var err error
+			if ft, ok := t.(*ftpTarget); ok && it.image {
+				err = ft.putImage(ctx, w, it, progress)
+			} else {
+				err = t.put(ctx, w, it.local, it.remote, progress)
+			}
 			if err != nil {
 				if ctx.Err() != nil {
 					return

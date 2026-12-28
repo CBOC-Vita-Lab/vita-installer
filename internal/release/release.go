@@ -499,6 +499,9 @@ func (r *Release) finish() {
 // even if the release does not say so. It is skipped automatically when the
 // Vita already has it.
 func (r *Release) addShaderNeed() {
+	if r.TitleID == "NHL300001" {
+		return
+	} // this port ships precompiled shaders
 	for _, in := range r.Inputs {
 		if in.Type == NeedShader {
 			return

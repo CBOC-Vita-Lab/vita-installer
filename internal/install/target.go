@@ -172,6 +172,26 @@ func (t *ftpTarget) put(ctx context.Context, worker int, local, remote string, p
 	})
 }
 
+// Do not expose a truncated image under a playable name after a disconnect.
+func (t *ftpTarget) putImage(ctx context.Context, worker int, it item, progress func(int64)) error {
+	tmp := it.remote + ".cboc-part"
+	if err := t.put(ctx, worker, it.local, tmp, progress); err != nil {
+		return err
+	}
+	c, err := t.conn(ctx, worker)
+	if err != nil {
+		return err
+	}
+	size, found, err := c.Size(tmp)
+	if err != nil || !found || size != it.size {
+		return fmt.Errorf("could not verify the copied image size")
+	}
+	if _, exists, err := c.Size(it.remote); err != nil || exists {
+		return fmt.Errorf("cannot safely replace %s", it.remote)
+	}
+	return c.Rename(tmp, it.remote)
+}
+
 func (t *ftpTarget) remove(remote string) {
 	t.retry(context.Background(), 0, func(c *ftp.Conn) error { return c.Delete(remote) })
 }

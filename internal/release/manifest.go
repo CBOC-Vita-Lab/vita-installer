@@ -319,6 +319,8 @@ func (n *Need) RunsTool() bool {
 const (
 	NeedWiiDisc  = "wii-disc"
 	NeedGCDisc   = "gc-disc"
+	NeedParty    = "party-disc"
+	NeedNHL      = "nhl-game"
 	NeedPSPISO   = "psp-iso"
 	NeedFile     = "file"
 	NeedFolder   = "folder"
@@ -464,6 +466,14 @@ func (m *Manifest) check() error {
 			n.ID = fmt.Sprintf("need%d", i+1)
 		}
 		switch n.Type {
+		case NeedParty:
+			if !(n.GameID == "GMPE01" && n.To == "ux0:data/mp4" || n.GameID == "GP5E01" && n.To == "ux0:data/mp5") {
+				return fmt.Errorf("unexpected Mario Party game or location")
+			}
+		case NeedNHL:
+			if n.GameID != "58410975" || n.To != "ux0:data/nhl3on3/game" {
+				return fmt.Errorf("unexpected NHL game or location")
+			}
 		case NeedWiiDisc, NeedGCDisc, NeedFolder, NeedFiles:
 			if !ValidVitaPath(n.To) {
 				return fmt.Errorf("need %q has an invalid destination %q", n.ID, n.To)
@@ -567,6 +577,34 @@ func fromCBOC(b []byte) (*Manifest, error) {
 
 func (c cbocRelease) manifest() (*Manifest, error) {
 	m := &Manifest{Name: c.DisplayName, TitleID: c.TitleID, VPK: c.Package.Path, VPKSHA256: c.Package.Sha256, Keep: c.ProtectedPaths}
+	// These schema-1 packages name the data directory but omit the
+	// player's inputs. Use the same recipe as for a standalone app.
+	if len(c.RequiredInputs) == 0 {
+		var game Need
+		switch c.TitleID {
+		case "MP4V00001", "MP5V00001":
+			number, id := "4", "GMPE01"
+			if c.TitleID == "MP5V00001" {
+				number, id = "5", "GP5E01"
+			}
+			game = Need{ID: "game", Type: NeedParty, GameID: id, To: "ux0:data/mp" + number,
+				Label: "Your Mario Party " + number + " disc (GameCube, USA)",
+				Help:  "Choose a disc image or an extracted folder containing sys and files. Game ID: " + id}
+			m.Needs = []Need{game, {ID: "shader", Type: NeedShader}}
+		case "NHL300001":
+			game = Need{ID: "game", Type: NeedNHL, GameID: "58410975", To: "ux0:data/nhl3on3/game",
+				Label: "Your 3 on 3 NHL Arcade game (Xbox 360, 58410975)",
+				Help:  "Choose the base Arcade package or the original folder containing default.xex. No updates or add-ons."}
+			m.Needs = []Need{game}
+			m.Notes = "Leave 1 GiB free after copying. The Vita prepares the game on first launch."
+		}
+		if game.Type != "" {
+			if d := strings.TrimSuffix(c.Destinations["data"], "/"); d != "" && d != game.To {
+				return nil, fmt.Errorf("unexpected game folder for %s: %s", c.TitleID, d)
+			}
+			m.Copy = []Copy{} // never collect adjacent saves, settings or caches
+		}
+	}
 	data := c.Destinations["data"]
 	rev2, rev1, rev0 := 2, 1, 0
 	add := func(id, label, kind string, optional bool) error {
@@ -586,7 +624,13 @@ func (c cbocRelease) manifest() (*Manifest, error) {
 			n.Help = "ISO, RVZ or an extracted folder. Only GALE01 revision 2 works."
 		case "infected-disc":
 			n.Type, n.To, n.GameID = NeedPSPISO, strings.TrimSuffix(data, "/")+"/Infected.iso", "ULUS-10054"
-			n.Label = "Your Infected UMD backup (PSP, USA, ISO)"
+			n.Label = "Your Infected UMD backup (PSP, USA 1.02, ISO)"
+			// Same disc check as Infected's desktop build manifest.
+			n.Check = &ISOCheck{
+				File:    "PSP_GAME/SYSDIR/BOOT.BIN",
+				SHA256:  "952d4bb2c08209f4cbc0020d95c4cc601e9944cad5c7ade4c1d060fe8daab1bc",
+				Message: "This is not the US 1.02 version of Infected (ULUS-10054).",
+			}
 		case "infected-hd-2x":
 			n.Type, n.To, n.Ext = NeedFile, strings.TrimSuffix(data, "/")+"/texpack_2x.bin", []string{".bin"}
 			n.Label, n.Optional = "HD textures, 2x pack (optional)", true

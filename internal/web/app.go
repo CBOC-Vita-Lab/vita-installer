@@ -84,6 +84,8 @@ type App struct {
 	changed   chan struct{}
 	subs      map[chan struct{}]bool
 	cancelJob context.CancelFunc
+	loading   bool   // covers a whole Add or AddURL, including gaps between progress updates
+	refreshID uint64 // invalidates in-flight checks when a job or newer refresh starts
 	scanMu    sync.Mutex
 	lastHost  string
 	tags      map[string]latestTag
@@ -151,7 +153,35 @@ func (a *App) Snapshot() []byte {
 // update changes state under the lock and notifies the page.
 func (a *App) update(fn func(s *State)) {
 	a.mu.Lock()
+	v, drive := a.st.Vita, a.st.Drive
 	fn(&a.st)
+	// Never reuse "already on your Vita" from a different device, even
+	// if its replacement is still being checked or can't be reached.
+	if v != a.st.Vita || drive != a.st.Drive {
+		a.refreshID++
+		a.st.Library, a.st.Shader = nil, nil
+		newTarget := a.st.Drive != "" && a.st.Drive != drive ||
+			a.st.Vita != nil && (v == nil || a.st.Vita.Host != v.Host || a.st.Vita.Port != v.Port)
+		for _, it := range a.st.Items {
+			it.Installed, it.Same, it.OnVita = false, false, ""
+			// Keep manual USB instructions visible after ejecting the drive,
+			// but never show them as a successful install on another target.
+			if newTarget && it.Status == "done" {
+				it.Status, it.Result, it.Launched = "", nil, false
+			}
+			for _, in := range it.Inputs {
+				if in.State == "skip" {
+					in.State, in.Message = "", ""
+				}
+			}
+			setStatus(it)
+		}
+	}
+	a.notifyLocked()
+	a.mu.Unlock()
+}
+
+func (a *App) notifyLocked() {
 	a.st.Seq++
 	for c := range a.subs {
 		select {
@@ -159,7 +189,6 @@ func (a *App) update(fn func(s *State)) {
 		default:
 		}
 	}
-	a.mu.Unlock()
 }
 
 // Subscribe returns a channel that receives a signal on each change.
@@ -179,7 +208,7 @@ func (a *App) Subscribe() (chan struct{}, func()) {
 func (a *App) Busy() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.st.Job != nil || a.st.Task != nil
+	return a.loading || a.st.Job != nil || a.st.Task != nil
 }
 
 func (a *App) notice(msg string, bad bool) {
@@ -218,11 +247,11 @@ func (a *App) Scan(ctx context.Context) {
 	}
 	drives := device.Drives()
 	a.mu.Lock()
-	current, driveBefore := a.st.Vita, a.st.Drive
+	current, driveBefore, preferredHost := a.st.Vita, a.st.Drive, a.lastHost
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
-		changed := a.st.Drive != driveBefore
+		changed := a.st.Drive != driveBefore || a.st.Vita != current
 		a.mu.Unlock()
 		if changed {
 			a.refreshItems()
@@ -237,13 +266,16 @@ func (a *App) Scan(ctx context.Context) {
 	}
 	a.update(func(s *State) { s.Scanning = true; s.Drives = drives; a.pickDrive(s) })
 	var preferred []string
-	if a.lastHost != "" {
-		preferred = append(preferred, a.lastHost)
+	if preferredHost != "" {
+		preferred = append(preferred, preferredHost)
 	}
 	vitas := device.Scan(ctx, preferred)
 	var changedVita *device.Vita
 	a.update(func(s *State) {
 		s.Scanning, s.Scanned = false, true
+		if s.Vita != current || s.Job != nil {
+			return // a manual selection or installation overtook the scan
+		}
 		s.Vitas = vitas
 		if s.Vita != nil {
 			still := false
@@ -264,17 +296,19 @@ func (a *App) Scan(ctx context.Context) {
 				}
 			}
 			s.Vita = &pick
+			a.lastHost = pick.Host
 			changedVita = &pick
 		}
 	})
 	if changedVita != nil {
-		a.lastHost = changedVita.Host
 		a.saveSettings()
-		a.refreshItems()
 	}
 }
 
 func (a *App) pickDrive(s *State) {
+	if s.Job != nil {
+		return
+	}
 	if s.Drive != "" {
 		for _, d := range s.Drives {
 			if d.Path == s.Drive {
@@ -299,18 +333,30 @@ func alive(host string, port int) bool {
 
 // Connect selects a Vita by address (typed by the player) or a drive path.
 func (a *App) Connect(ctx context.Context, host, drive string) error {
+	selectTarget := func(fn func(*State)) error {
+		var err error
+		a.update(func(s *State) {
+			if s.Job != nil {
+				err = errors.New("wait until the installation finishes")
+				return
+			}
+			fn(s)
+		})
+		return err
+	}
 	if drive != "" {
 		if !device.LooksLikeVita(drive) {
 			return errors.New("that folder is not a Vita memory card (it has no app and data folders)")
 		}
-		a.update(func(s *State) { s.Drive, s.Vita = drive, nil })
+		if err := selectTarget(func(s *State) { s.Drive, s.Vita = drive, nil }); err != nil {
+			return err
+		}
 		a.refreshItems()
 		return nil
 	}
 	host = strings.TrimSpace(host)
 	if host == "" {
-		a.update(func(s *State) { s.Vita, s.Drive = nil, "" })
-		return nil
+		return selectTarget(func(s *State) { s.Vita, s.Drive = nil, "" })
 	}
 	port := device.FTPPort
 	if h, p, err := net.SplitHostPort(host); err == nil {
@@ -321,9 +367,8 @@ func (a *App) Connect(ctx context.Context, host, drive string) error {
 	if err != nil {
 		return fmt.Errorf("no Vita answered at %s. On the Vita, open VitaShell and press SELECT, then try again", host)
 	}
-	a.lastHost = host
-	a.saveSettings()
-	a.update(func(s *State) {
+	if err := selectTarget(func(s *State) {
+		a.lastHost = host
 		s.Vita, s.Drive = v, ""
 		found := false
 		for _, x := range s.Vitas {
@@ -334,16 +379,23 @@ func (a *App) Connect(ctx context.Context, host, drive string) error {
 		if !found {
 			s.Vitas = append(s.Vitas, *v)
 		}
-	})
+	}); err != nil {
+		return err
+	}
+	a.saveSettings()
 	a.refreshItems()
 	return nil
 }
 
 // refreshItems re-checks each release against the connected Vita.
 func (a *App) refreshItems() {
-	a.background(a.refreshLibrary)
-	a.background(func() { a.refreshShader(context.Background()) })
 	a.mu.Lock()
+	if a.st.Job != nil {
+		a.mu.Unlock()
+		return
+	}
+	a.refreshID++
+	id := a.refreshID
 	v, drive := a.st.Vita, a.st.Drive
 	items := append([]*Item(nil), a.st.Items...)
 	// Check works on copies taken under the lock: the player may be choosing
@@ -353,12 +405,18 @@ func (a *App) refreshItems() {
 		rels[i] = snapshot(it.Release)
 	}
 	a.mu.Unlock()
+	a.background(a.refreshLibrary)
+	a.background(func() { a.refreshShader(context.Background()) })
 	for i, it := range items {
 		p, err := install.Check(context.Background(), v, drive, rels[i])
 		if err != nil {
 			continue
 		}
 		a.update(func(s *State) {
+			if id != a.refreshID || s.Vita != v || s.Drive != drive || s.Job != nil ||
+				it.Status == "working" || it.Status == "queued" || a.findItem(it.ID) != it {
+				return
+			}
 			it.Installed = p.Installed
 			it.Same = p.Same
 			it.OnVita = ""
@@ -405,10 +463,32 @@ func setStatus(it *Item) {
 
 // ---- Adding releases ----
 
-// Add loads a release from a local path.
-func (a *App) Add(path string) error { return a.addFrom(path, "", "") }
+func (a *App) beginLoad() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.loading || a.st.Job != nil || a.st.Task != nil {
+		return errors.New("wait until the current job is finished")
+	}
+	a.loading = true
+	return nil
+}
 
-// addFrom loads a release downloaded from a GitHub repository's release tag.
+func (a *App) endLoad() {
+	a.mu.Lock()
+	a.loading = false
+	a.mu.Unlock()
+}
+
+// Add loads a release from a local path.
+func (a *App) Add(path string) error {
+	if err := a.beginLoad(); err != nil {
+		return err
+	}
+	defer a.endLoad()
+	return a.addFrom(path, "", "")
+}
+
+// addFrom loads a local release or a download already reserved by AddURL.
 func (a *App) addFrom(path, repo, tag string) error {
 	a.update(func(s *State) { s.Task = &Task{Text: "Opening " + filepath.Base(path)} })
 	defer a.update(func(s *State) { s.Task = nil })
@@ -465,13 +545,13 @@ func (a *App) setInput(itemID, inputID, path string, requireValid bool) error {
 	var target *release.Input
 	var probe release.Input
 	a.mu.Lock()
-	for _, it := range a.st.Items {
-		if it.ID == itemID {
-			for _, in := range it.Inputs {
-				if in.ID == inputID {
-					target = in
-					probe = *in
-				}
+	it := a.findItem(itemID)
+	if it != nil {
+		for _, in := range it.Inputs {
+			if in.ID == inputID {
+				target = in
+				probe = *in
+				break
 			}
 		}
 	}
@@ -488,62 +568,77 @@ func (a *App) setInput(itemID, inputID, path string, requireValid bool) error {
 		}
 		return errors.New(probe.Message)
 	}
+	var err error
 	a.update(func(s *State) {
-		*target = probe
-		for _, it := range s.Items {
-			if it.ID == itemID {
-				if it.Status == "done" || it.Status == "failed" {
-					it.Status = ""
-				}
-				setStatus(it)
-			}
+		if a.findItem(itemID) != it {
+			err = errors.New("that item is no longer in the list")
+			return
 		}
+		if it.Status == "working" || it.Status == "queued" {
+			err = errors.New("wait until the installation finishes")
+			return
+		}
+		*target = probe
+		if it.Status == "done" || it.Status == "failed" {
+			it.Status = ""
+		}
+		setStatus(it)
 	})
-	return nil
+	return err
 }
 
 // ---- Installing ----
 
+// Reserve the job and its cancel handle under the same lock as the
+// eligibility check. The worker itself must run outside the lock.
+func (a *App) startJobLocked(job *Job) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	a.refreshID++
+	a.cancelJob = cancel
+	a.st.Job, a.st.Notice = job, ""
+	a.notifyLocked()
+	return ctx, cancel
+}
+
 // Install runs every ready release in order.
 func (a *App) Install(onlyID string) error {
 	a.mu.Lock()
-	if a.st.Job != nil {
+	if a.loading || a.st.Job != nil || a.st.Task != nil {
 		a.mu.Unlock()
-		return errors.New("an installation is already running")
+		return errors.New("wait until the current job is finished")
 	}
 	v, drive := a.st.Vita, a.st.Drive
-	var queue []*Item
-	for _, it := range a.st.Items {
-		if (onlyID == "" || it.ID == onlyID) && (it.Status == "ready" || it.Status == "failed" || (onlyID != "" && it.Status == "done")) {
-			queue = append(queue, it)
-		}
-	}
-	a.mu.Unlock()
 	if v == nil && drive == "" {
+		a.mu.Unlock()
 		return errors.New("connect your Vita first")
 	}
-	if len(queue) == 0 {
-		return errors.New("nothing is ready to install yet")
+	type queued struct {
+		item *Item
+		rel  *release.Release
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	a.cancelJob = cancel
-	a.update(func(s *State) {
-		for _, it := range queue {
+	var queue []queued
+	for _, it := range a.st.Items {
+		if (onlyID == "" || it.ID == onlyID) && (it.Status == "ready" || it.Status == "failed" || (onlyID != "" && it.Status == "done")) {
+			queue = append(queue, queued{it, snapshot(it.Release)})
 			it.Status, it.Error, it.Result = "queued", "", nil
 		}
-		s.Job = &Job{Count: len(queue)}
-		s.Notice = ""
-	})
-	go func() {
+	}
+	if len(queue) == 0 {
+		a.mu.Unlock()
+		return errors.New("nothing is ready to install yet")
+	}
+	ctx, cancel := a.startJobLocked(&Job{Count: len(queue)})
+	a.mu.Unlock()
+	a.background(func() {
 		defer cancel()
-		for i, it := range queue {
-			it := it
+		for i, next := range queue {
+			it := next.item
 			a.update(func(s *State) {
 				it.Status = "working"
 				s.Job = &Job{ItemID: it.ID, Name: it.Name, Index: i, Count: len(queue), Progress: install.Progress{Phase: "prepare", Text: "Starting", ETA: -1}}
 			})
 			var last time.Time
-			res, err := install.Run(ctx, it.Release, install.Options{
+			res, err := install.Run(ctx, next.rel, install.Options{
 				Vita: v, Drive: drive, Cache: filepath.Join(a.cache, "work"),
 				OnProgress: func(p install.Progress) {
 					if p.Phase == "send" && time.Since(last) < 200*time.Millisecond {
@@ -577,21 +672,24 @@ func (a *App) Install(onlyID string) error {
 			})
 			if ctx.Err() != nil {
 				for _, rest := range queue[i+1:] {
-					a.update(func(s *State) { rest.Status = ""; setStatus(rest) })
+					a.update(func(s *State) { rest.item.Status = ""; setStatus(rest.item) })
 				}
 				break
 			}
 		}
-		a.update(func(s *State) { s.Job = nil })
+		a.update(func(s *State) { s.Job, a.cancelJob = nil, nil })
 		a.refreshItems()
-	}()
+	})
 	return nil
 }
 
 // Cancel stops the running installation.
 func (a *App) Cancel() {
-	if a.cancelJob != nil {
-		a.cancelJob()
+	a.mu.Lock()
+	cancel := a.cancelJob
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
 }
 

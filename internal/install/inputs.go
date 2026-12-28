@@ -31,6 +31,17 @@ func CheckInput(in *release.Input, path string) {
 	}
 	fail := func(msg string) { in.State, in.Message = "error", msg }
 	switch in.Type {
+	case release.NeedParty, release.NeedNHL:
+		files, err := portFiles(in, path)
+		if err != nil {
+			fail(capital(err.Error()))
+			return
+		}
+		for _, file := range files {
+			in.Bytes += file.size
+		}
+		in.State = "ok"
+		in.Message = "Game " + in.GameID + " found. Copies directly to the Vita."
 	case release.NeedWiiDisc, release.NeedGCDisc:
 		d, err := prep.IdentifyDisc(path)
 		if err != nil {
@@ -55,6 +66,8 @@ func CheckInput(in *release.Input, path string) {
 		}
 		if d.Folder {
 			in.Message = "Extracted game " + d.GameID + " found."
+		} else if directMelee(in, st.Size()) {
+			in.Message = "USA 1.02 ISO found. Melee can read it directly."
 		} else {
 			in.Message = "Game " + d.GameID + " found. It will be unpacked automatically."
 		}
