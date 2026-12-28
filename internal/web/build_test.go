@@ -84,6 +84,8 @@ func TestBuildReleaseDownloadsNoKitWhenAdded(t *testing.T) {
 		list  []string
 	}
 	var cases []cs
+	f, l := build(".tar.gz", "vita-install.json", true, false)
+	cases = append(cases, cs{"desktop recipe alongside AOT app and shader ZIP", f, append(l, "infected-aot.vpk", "ShaderCache.zip")})
 	for _, ext := range []string{".tar.gz", ".tgz", ".zip"} {
 		f, l := build(ext, "vita-install.json", true, false)
 		cases = append(cases, cs{"loose release file and " + ext + " kits", f, l})
@@ -117,7 +119,7 @@ func TestBuildReleaseDownloadsNoKitWhenAdded(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, a := range asked {
-				if strings.Contains(a, "builder") {
+				if strings.Contains(a, "builder") || a == "infected-aot.vpk" || a == "ShaderCache.zip" {
 					t.Errorf("downloaded %s just to add the game", a)
 				}
 			}

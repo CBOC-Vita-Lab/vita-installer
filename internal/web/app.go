@@ -458,13 +458,19 @@ func (a *App) Remove(id string) {
 
 // SetInput records the file chosen for one of a release's needs.
 func (a *App) SetInput(itemID, inputID, path string) error {
+	return a.setInput(itemID, inputID, path, false)
+}
+
+func (a *App) setInput(itemID, inputID, path string, requireValid bool) error {
 	var target *release.Input
+	var probe release.Input
 	a.mu.Lock()
 	for _, it := range a.st.Items {
 		if it.ID == itemID {
 			for _, in := range it.Inputs {
 				if in.ID == inputID {
 					target = in
+					probe = *in
 				}
 			}
 		}
@@ -473,8 +479,15 @@ func (a *App) SetInput(itemID, inputID, path string) error {
 	if target == nil {
 		return errors.New("that item is no longer in the list")
 	}
-	probe := *target
 	install.CheckInput(&probe, path)
+	// A rejected drag-and-drop copy is temporary. Don't replace a previous
+	// selection or publish a path the caller is about to remove.
+	if requireValid && probe.State != "ok" {
+		if probe.Message == "" {
+			return errors.New("this input does not accept folders")
+		}
+		return errors.New(probe.Message)
+	}
 	a.update(func(s *State) {
 		*target = probe
 		for _, it := range s.Items {

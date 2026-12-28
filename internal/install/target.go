@@ -34,7 +34,8 @@ type ftpTarget struct {
 	addr  string
 	mu    sync.Mutex
 	conns []*ftp.Conn
-	used  []bool // the worker has had a working connection
+	used  []bool    // the worker has had a working connection
+	final *ftp.Conn // after parallel sends: use only the existing promotion session
 }
 
 func newFTPTarget(ctx context.Context, addr string, n int) (*ftpTarget, error) {
@@ -80,6 +81,12 @@ func (t *ftpTarget) drop(i int) {
 
 // retry runs fn on worker i's connection, reconnecting after network errors.
 func (t *ftpTarget) retry(ctx context.Context, i int, fn func(*ftp.Conn) error) error {
+	if t.final != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fn(t.final)
+	}
 	var err error
 	for attempt := 0; attempt < 4; attempt++ {
 		if ctx.Err() != nil {

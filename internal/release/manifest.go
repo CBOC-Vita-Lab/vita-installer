@@ -543,24 +543,32 @@ func ValidVitaPath(p string) bool {
 	return true
 }
 
+type cbocInput struct{ ID, Label, Kind string }
+
+type cbocRelease struct {
+	TitleID        string `json:"titleId"`
+	DisplayName    string `json:"displayName"`
+	ReleaseState   string `json:"releaseState"`
+	Package        struct{ Path, Sha256 string }
+	RequiredInputs []cbocInput       `json:"requiredInputs"`
+	OptionalInputs []cbocInput       `json:"optionalInputs"`
+	Destinations   map[string]string `json:"destinations"`
+	ProtectedPaths []string          `json:"protectedPaths"`
+}
+
 // fromCBOC converts the schema-1 cboc-release.json used by earlier CBOC releases.
 func fromCBOC(b []byte) (*Manifest, error) {
-	var c struct {
-		TitleID        string `json:"titleId"`
-		DisplayName    string `json:"displayName"`
-		ReleaseState   string `json:"releaseState"`
-		Package        struct{ Path, Sha256 string }
-		RequiredInputs []struct{ ID, Label, Kind string } `json:"requiredInputs"`
-		OptionalInputs []struct{ ID, Label, Kind string } `json:"optionalInputs"`
-		Destinations   map[string]string                  `json:"destinations"`
-		ProtectedPaths []string                           `json:"protectedPaths"`
-	}
+	var c cbocRelease
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("cboc-release.json is not valid JSON: %v", err)
 	}
+	return c.manifest()
+}
+
+func (c cbocRelease) manifest() (*Manifest, error) {
 	m := &Manifest{Name: c.DisplayName, TitleID: c.TitleID, VPK: c.Package.Path, VPKSHA256: c.Package.Sha256, Keep: c.ProtectedPaths}
 	data := c.Destinations["data"]
-	rev1, rev0 := 1, 0
+	rev2, rev1, rev0 := 2, 1, 0
 	add := func(id, label, kind string, optional bool) error {
 		n := Need{ID: id, Label: label, Optional: optional}
 		switch kind {
@@ -572,6 +580,10 @@ func fromCBOC(b []byte) (*Manifest, error) {
 			n.Type, n.To, n.GameID, n.Revision = NeedWiiDisc, data, "RMGE01", &rev0
 			n.Label = "Your Super Mario Galaxy disc (Wii, USA)"
 			n.Prepare = []Step{{Step: "galaxy"}}
+		case "melee-disc":
+			n.Type, n.To, n.GameID, n.Revision = NeedGCDisc, data, "GALE01", &rev2
+			n.Label = "Your Super Smash Bros. Melee disc (GameCube, USA, version 1.02)"
+			n.Help = "ISO, RVZ or an extracted folder. Only GALE01 revision 2 works."
 		case "infected-disc":
 			n.Type, n.To, n.GameID = NeedPSPISO, strings.TrimSuffix(data, "/")+"/Infected.iso", "ULUS-10054"
 			n.Label = "Your Infected UMD backup (PSP, USA, ISO)"
@@ -600,11 +612,34 @@ func fromCBOC(b []byte) (*Manifest, error) {
 			}
 			n.Type, n.To, n.Ext = NeedFiles, to, []string{".sfc", ".smc"}
 			n.Label = "Your SNES games (optional)"
+		case "nes-roms", "ws-roms", "md-roms":
+			system := strings.TrimSuffix(kind, "-roms")
+			n.Type, n.To = NeedFiles, c.Destinations[system]
+			if n.To == "" {
+				n.To = "ux0:ROMS/" + strings.ToUpper(system)
+			}
+			switch system {
+			case "nes":
+				n.Label = "Your NES or Famicom games (optional)"
+				n.Ext = []string{".nes", ".fds", ".unf", ".unif"}
+				n.Help = "For .fds games, put your own disksys.rom in ux0:data/GBAdhoc/nes/."
+			case "ws":
+				n.Label = "Your WonderSwan or WonderSwan Color games (optional)"
+				n.Ext = []string{".ws", ".wsc", ".pc2"}
+			case "md":
+				// Extension matching alone cannot distinguish Genesis .bin files from CD tracks.
+				n.Label = "Your Sega cartridge games (optional)"
+				n.Ext = []string{".md", ".gen", ".smd", ".sms", ".gg", ".sg"}
+				n.Help = "For .md files without a SEGA header, choose the game individually. Copy .bin and Sega CD games manually."
+			}
 		case "gba-bios":
 			n.Type, n.To = NeedFile, "ux0:data/GBAdhoc/gba_bios.bin"
 			n.Label = "Your GBA BIOS (optional)"
 		default:
-			return nil // optional extras this installer does not handle are skipped
+			if !optional {
+				return &errNewerInstaller{fmt.Sprintf("unknown required input %q; a newer installer may be required", kind)}
+			}
+			return nil
 		}
 		m.Needs = append(m.Needs, n)
 		return nil

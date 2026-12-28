@@ -213,17 +213,14 @@
         var folderOk = n.type === 'wii-disc' || n.type === 'gc-disc' || n.type === 'folder' || n.type === 'files' || n.type === 'file' || isShader;
         h += '<div class="need ' + state + '" data-drop-item="' + esc(it.id) + '" data-drop-input="' + esc(n.id) + '"><div class="st">' + mark + '</div>' +
           '<div class="nt"><div>' + esc(n.label) + '</div><span title="' + esc(n.path || '') + '">' + esc(sub) + '</span></div>';
-        if (!busy && n.state === 'skip' && n.type !== 'shader-compiler') {
-          h += '<button class="btn small ghost" data-pick-item="' + esc(it.id) + '" data-pick-input="' + esc(n.id) + '" data-kind="' + (folderOk ? 'folder' : 'file') + '">Replace</button>';
-        }
         if (n.type === 'consent') {
           if (!busy && n.state !== 'ok') h += '<button class="btn small primary" data-allow-item="' + esc(it.id) + '" data-allow-input="' + esc(n.id) + '">Allow</button>';
-        } else if (!busy && n.state !== 'skip') {
+        } else if (!busy && !(isShader && n.state === 'skip')) {
           if (shaderOpen && !n.path && (S.vita || S.drive)) {
             if (sh.helper && sh.known) h += '<button class="btn small primary" data-shadercheck>Check again</button>';
             else if (!sh.helper) h += '<button class="btn small primary" data-shaderprep>Prepare your Vita</button>';
           }
-          if (n.type !== 'folder') h += '<button class="btn small" data-pick-item="' + esc(it.id) + '" data-pick-input="' + esc(n.id) + '" data-kind="file">' + (n.path ? 'Change' : 'Choose') + '</button>';
+          if (n.type !== 'folder') h += '<button class="btn small" data-pick-item="' + esc(it.id) + '" data-pick-input="' + esc(n.id) + '" data-kind="file">' + (n.state === 'skip' ? 'Replace' : n.path ? 'Change' : 'Choose') + '</button>';
           if (folderOk) h += '<button class="btn small ghost" data-pick-item="' + esc(it.id) + '" data-pick-input="' + esc(n.id) + '" data-kind="folder">Folder</button>';
         }
         h += '</div>';
@@ -595,60 +592,62 @@
     }, Promise.resolve()).then(function () { clientTask = null; render(); });
   });
 
-  // Folders are read entry by entry and recreated next to the installer.
+  // Finish reading the directory before starting a drop. A skipped entry
+  // would leave an incomplete folder that could still look valid.
   var clientTask = null;
   function walk(entry, out) {
     if (entry.isFile) {
-      return new Promise(function (ok) {
-        entry.file(function (f) { out.push({ file: f, path: entry.fullPath.replace(/^\//, '') }); ok(); }, function () { ok(); });
+      if (/^(\.DS_Store|\._.*)$/.test(entry.name)) return Promise.resolve();
+      return new Promise(function (ok, fail) {
+        entry.file(function (f) { out.push({ file: f, path: entry.fullPath.replace(/^\//, '') }); ok(); }, fail);
       });
     }
     var reader = entry.createReader();
-    return new Promise(function (ok) {
+    return new Promise(function (ok, fail) {
       var all = [];
       (function more() {
         reader.readEntries(function (batch) {
           if (!batch.length) {
-            all.reduce(function (p, c) { return p.then(function () { return walk(c, out); }); }, Promise.resolve()).then(ok);
+            all.reduce(function (p, c) { return p.then(function () { return walk(c, out); }); }, Promise.resolve()).then(ok, fail);
             return;
           }
           all = all.concat(Array.prototype.slice.call(batch));
           more();
-        }, function () { ok(); });
+        }, fail);
       })();
     });
   }
   function uploadFolder(entry, row) {
-    var group = (Date.now().toString(36) + Math.random().toString(36).slice(2, 10)).toLowerCase();
     var files = [];
     clientTask = 'Reading ' + entry.name + '…';
     render();
-    return walk(entry, files).then(function () {
-      files = files.filter(function (x) { return !/(^|\/)(\.DS_Store|\._[^/]*)$/.test(x.path); });
-      var total = 0, done = 0, n = 0, failed = false;
-      files.forEach(function (x) { total += x.file.size; });
-      var next = 0;
-      function worker() {
-        if (failed || next >= files.length) return Promise.resolve();
-        var x = files[next++];
-        var q = 'name=' + encodeURIComponent(x.file.name) + '&group=' + group + '&rel=' + encodeURIComponent(x.path) + '&modified=' + (x.file.lastModified || '');
-        return fetch(base + 'api/upload?' + q, { method: 'POST', headers: { 'X-Requested-With': 'cboc' }, body: x.file })
-          .then(function (r) { return r.json(); })
-          .then(function (j) {
-            if (j && j.error) { failed = true; showNotice(j.error, true); return; }
-            done += x.file.size; n++;
-            clientTask = 'Reading ' + entry.name + ' · ' + n + ' of ' + files.length + ' files' + (total ? ' · ' + Math.floor(done * 100 / total) + '%' : '');
-            task();
-            return worker();
-          });
-      }
-      return Promise.all([worker(), worker(), worker(), worker()]).then(function () {
-        if (failed) return;
-        clientTask = null;
-        var b = { group: group, root: entry.name };
-        if (row) { b.item = row.dataset.dropItem; b.input = row.dataset.dropInput; }
-        return api('uploaded', { path: JSON.stringify(b) }).then(function (j) { if (j && j.ok) localNotice = null; render(); });
+    return Promise.resolve().then(function () { return walk(entry, files); }).then(function () {
+      var data = new FormData();
+      files.forEach(function (x) {
+        data.append('meta', JSON.stringify({ path: x.path, size: x.file.size, modified: x.file.lastModified || 0 }));
+        data.append('file', x.file);
       });
+      var q = 'folder=' + encodeURIComponent(entry.name) + '&count=' + files.length;
+      if (row) q += '&item=' + encodeURIComponent(row.dataset.dropItem) + '&input=' + encodeURIComponent(row.dataset.dropInput);
+      return new Promise(function (ok, fail) {
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', base + 'api/upload?' + q);
+        xhr.setRequestHeader('X-Requested-With', 'cboc');
+        xhr.responseType = 'json';
+        xhr.upload.onprogress = function (e) {
+          if (!e.lengthComputable || !e.total) return;
+          clientTask = 'Reading ' + entry.name + ' · ' + Math.floor(e.loaded * 100 / e.total) + '%';
+          task();
+        };
+        xhr.onload = function () { ok(xhr.response); };
+        xhr.onerror = xhr.onabort = fail;
+        xhr.send(data);
+      });
+    }).then(function (j) {
+      clientTask = null;
+      if (j && j.error) showNotice(j.error, true);
+      else if (j && j.ok) { localNotice = null; render(); }
+      else showNotice('Could not read the folder ' + entry.name + '.', true);
     }).catch(function () { clientTask = null; showNotice('Could not read the folder ' + entry.name + '.', true); });
   }
   function upload(f, row) {

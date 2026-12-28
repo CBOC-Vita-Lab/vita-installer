@@ -41,6 +41,8 @@ type Vita struct {
 	FailStoreAfter int32
 	// OddMkd answers MKD with "226 Directory created." like some Vita FTP servers.
 	OddMkd bool
+	// DropPROMReply simulates losing FTP after promotion, before the acknowledgement.
+	DropPROMReply bool
 }
 
 // Start runs a fake Vita. companion adds the 1338-style command port.
@@ -334,6 +336,8 @@ func (v *Vita) session(c net.Conn) {
 			lp, ok := v.local("/" + strings.Replace(arg, ":", ":/", 1))
 			if !ok || v.installVPK(lp) != nil {
 				say("500 ERROR PROMOTING")
+			} else if v.DropPROMReply {
+				return
 			} else {
 				say("200 OK PROMOTING")
 			}

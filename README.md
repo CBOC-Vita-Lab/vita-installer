@@ -10,15 +10,23 @@ Putting a game on a PS Vita used to mean FTP apps, folder hunting and a lot of g
 
 <p align="center"><b><a href="https://github.com/CBOC-Vita-Lab/vita-installer/releases/latest">Download the latest version</a></b> · <a href="#how-to-use-it">How to use it</a> · <a href="CHANGELOG.md">What's new</a> · <a href="#help">Help</a></p>
 
-## New In Version 2.1
+## New In Version 2.2
 
-**Your artwork keeps itself up to date.** Play a game, take a screenshot, and the next time your Vita connects its home screen bubble and LiveArea pictures are refreshed from it. Super Mario Galaxy even uses the title screen it saves the first time you play. No reinstall, nothing else touched, and the old pictures are kept in case you want them back.
+**The missing Galaxy disc picker is back.** Some downloads only included the app, so all you saw was a box for the shader compiler. The installer now recognizes the game inside the VPK and asks for the right files.
 
-**Your own art stays yours.** Pictures you chose, or changed yourself on the Vita, are never replaced automatically. Turn the refresh off, or run it now, from the window you use to connect your Vita.
+| Pick a game | What to bring |
+| --- | --- |
+| **Super Mario Galaxy** | Wii USA (`RMGE01`). The installer converts your game files. HD textures are optional. |
+| **Mario Strikers Charged** | Wii USA Rev 1 (`R4QE01`). You can also add your own HD texture pack. |
+| **Super Smash Bros. Melee HD** | GameCube USA 1.02 (`GALE01`). Versions 1.00 and 1.01 won't work. |
+| **Infected** | PSP USA 1.02 (`ULUS-10054`). Choose **Get** to build it on your computer from your own ISO. |
+| **VitAdhoc** | Nothing to start. Add your own Game Boy, SNES, NES, WonderSwan or Sega cartridge games. |
 
-**Ready for the newest games:** Super Mario Galaxy 2.1 and VitAdhoc 1.3 with SNES.
+For Wii and GameCube, choose a disc image or an extracted folder. For VitAdhoc, copy Sega CD games and ambiguous `.bin` files manually using the [VitAdhoc guide](https://github.com/CBOC-Vita-Lab/vitadhoc/blob/main/INSTALL.md).
 
 ## Recent Highlights
+
+- **Automatic artwork refresh** (2.1): use your screenshots and Galaxy's title picture without reinstalling. Pictures you set yourself stay put.
 
 - **Games built from your own disc** (2.0): choose your disc and the installer builds the game on your computer, then installs it. One-click **Prepare your Vita** for the shader compiler, and artwork from your Vita's screenshots.
 - **Bowser fixed in Super Mario Galaxy** (1.8): his battle intros no longer twist and spin. Install Galaxy again and only the four corrected files are sent.
@@ -103,6 +111,10 @@ Already have the file? Press **Choose** instead, and pick `libshacccg.suprx`, or
 
 ## Help
 
+**I only see the shader compiler for Galaxy.** Update to 2.2, remove the card from the installer window and click **Get** again. This doesn't uninstall anything from your Vita. Choose your own Wii USA disc on the game row, not the shader row.
+
+**VitaShell didn't confirm the install.** Check LiveArea first. If the game is already there, try launching it. Otherwise open the VPK at the path shown in the installer and press **X** in VitaShell.
+
 **The update banner says to download it myself.** On a Mac, move the app into your **Applications** folder first; macOS doesn't let apps update themselves while they run straight from Downloads.
 
 **It can't find my Vita.** Keep VitaShell's FTP screen open and both devices on the same Wi-Fi. You can also click the status button at the top right and type the address your Vita shows.
@@ -117,7 +129,7 @@ Already have the file? Press **Choose** instead, and pick `libshacccg.suprx`, or
 
 **It says the game can't be built on my computer.** Building needs Windows (64-bit Intel/AMD), macOS 14 or newer, or Linux (64-bit Intel/AMD). Build the game on one of those and choose the `.vpk` it makes where the game says **Choose the .vpk**.
 
-**It says my disc is not the right version.** Use the US version of the game, as a plain `.iso` dumped from your own UMD. CSO and PBP files aren't supported.
+**It says my disc is not the right version.** Check the game ID and revision in the table above. Infected needs a plain US 1.02 `.iso` dumped from your own UMD. CSO and PBP files aren't supported.
 
 **My Mac or PC is older and it asks for an extracted folder.** Unpacking disc images needs macOS 12 or Windows 10. On older systems, extract the disc in Dolphin first (right-click the game > **Properties** > **Filesystem** > **Extract Entire Disc**) and choose that folder.
 
@@ -125,9 +137,9 @@ Already have the file? Press **Choose** instead, and pick `libshacccg.suprx`, or
 
 | File | What it is |
 | --- | --- |
-| `CBOC-Vita-Installer-2.1-mac.zip` | The Mac app, for Intel and Apple Silicon |
-| `CBOC-Vita-Installer-2.1-windows-x64.exe` / `-x86.exe` / `-arm64.exe` | Windows: most PCs, older or 32-bit PCs, and ARM PCs |
-| `CBOC-Vita-Installer-2.1-linux-amd64.tar.gz` / `-arm64.tar.gz` | Linux |
+| `CBOC-Vita-Installer-2.2-mac.zip` | The Mac app, for Intel and Apple Silicon |
+| `CBOC-Vita-Installer-2.2-windows-x64.exe` / `-x86.exe` / `-arm64.exe` | Windows: most PCs, older or 32-bit PCs, and ARM PCs |
+| `CBOC-Vita-Installer-2.2-linux-amd64.tar.gz` / `-arm64.tar.gz` | Linux |
 | `SHA256SUMS.txt` | Checksums, if you want to check your download |
 
 ## For Developers
@@ -136,7 +148,7 @@ Already have the file? Press **Choose** instead, and pick `libshacccg.suprx`, or
 | --- | --- |
 | [Ideas for later](docs/ROADMAP.md) | Features we'd like to add, such as custom loading screens |
 | [Release format](docs/release-format.md) | How a Vita release tells the installer what it needs, including converting the player's files |
-| Build and test | `go test ./...`, then `scripts/build.sh 2.1` (Go 1.20, no other dependencies) |
+| Build and test | `go test ./...`, then `scripts/build.sh 2.2` (Go 1.20.14) |
 
 The app is one Go program with a plain HTML page in `ui/`. The code is in `internal/`.
 

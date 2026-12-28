@@ -249,6 +249,7 @@ func Run(ctx context.Context, r *release.Release, opt Options) (*Result, error) 
 			}
 		}
 		if dropped {
+			prev.Build = "" // no longer the same build if promotion fails
 			if err := writeReceipt(ctx, t, opt.Cache, prev); err != nil {
 				return nil, fmt.Errorf("could not update the install record on the Vita: %v", err)
 			}
@@ -290,6 +291,11 @@ func Run(ctx context.Context, r *release.Release, opt Options) (*Result, error) 
 	}
 
 	// 6. Install.
+	defer func() {
+		for _, d := range cleanup {
+			os.RemoveAll(d)
+		}
+	}()
 	report(Progress{Phase: "install", Text: "Installing " + r.Name + " on your Vita", ETA: -1})
 	switch mode {
 	case "companion":
@@ -304,32 +310,72 @@ func Run(ctx context.Context, r *release.Release, opt Options) (*Result, error) 
 		res.Installed = true
 		res.CanLaunch = true
 	case "prom":
-		var code int
-		var msg string
-		err := ft.control(ctx, func(c *ftp.Conn) error {
-			var err error
-			code, msg, err = c.CmdWait("PROM "+appRemote, 15*time.Minute)
-			return err
-		})
-		if err == nil && code == 200 {
-			t.remove(appRemote)
+		// PROM is not a file transfer: if its reply is lost, repeating it
+		// can reinstall an app that is already playable. Use one session
+		// through verification and the receipt, with a bounded wait.
+		// The primary worker can have been idle during a large transfer
+		// on another connection. Reconnect now, never after sending PROM.
+		if err := ft.control(ctx, func(c *ftp.Conn) error {
+			code, msg, err := c.Cmd("NOOP")
+			if err == nil && code == 421 {
+				return &ftp.Error{Code: code, Msg: msg}
+			}
+			return err // an unsupported command still confirms a live connection
+		}); err != nil {
+			return nil, err
+		}
+		c, err := ft.conn(ctx, 0)
+		if err != nil {
+			return nil, err
+		}
+		ft.final = c
+		wait := 2 * time.Minute
+		if vpkSize > 100<<20 || r.App == nil || r.App.Unpacked > 100<<20 || r.App.Files > 128 {
+			wait = 15 * time.Minute // large standalone VPKs take longer to unpack
+		}
+		finish, stop := context.WithTimeout(ctx, wait+30*time.Second)
+		defer stop()
+		confirmed := make(chan struct{})
+		defer close(confirmed)
+		go func() {
+			select {
+			case <-finish.Done():
+				c.Abort()
+			case <-confirmed:
+			}
+		}()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		report(Progress{Phase: "install", Text: "Files copied. Waiting for VitaShell to confirm the install", ETA: -1})
+		code, _, err := c.CmdWait("PROM "+appRemote, wait)
+		if err != nil || (code != 200 && code < 400) {
+			return nil, fmt.Errorf("files copied, but VitaShell did not confirm installation. It may still be working. Wait for VitaShell to finish and check LiveArea before retrying. If needed, install %s in VitaShell", appRemote)
+		}
+		if code == 200 {
+			report(Progress{Phase: "install", Text: "Checking the installed app", ETA: -1})
+			ok, err := c.Exists("ux0:app/" + r.TitleID + "/eboot.bin")
+			if err != nil || !ok {
+				return nil, fmt.Errorf("VitaShell reported success, but the app could not be verified. Check LiveArea before retrying. The copy is at %s", appRemote)
+			}
 			res.Installed = true
+			t.remove(appRemote)
 		} else {
-			_ = msg
-			// VitaShell could not install it remotely: leave it in ux0:VPK for one button press.
+			// Never overwrite a VPK the player already has. If the move is
+			// refused, the staged file is also installable from VitaShell.
 			manual := "ux0:VPK/" + safeName(r.Name, r.TitleID) + ".vpk"
-			ft.control(ctx, func(c *ftp.Conn) error {
-				c.Mkdir("ux0:VPK")
-				c.Delete(manual)
-				return c.Rename(appRemote, manual)
-			})
-			res.Steps = append(res.Steps, "In VitaShell, open "+manual+" and press X to install it.")
+			if c.Mkdir("ux0:VPK") == nil {
+				if _, exists, err := c.Size(manual); err == nil && !exists && c.Rename(appRemote, manual) == nil {
+					appRemote = manual
+				}
+			}
+			res.Steps = append(res.Steps, "In VitaShell, open "+appRemote+" and press X to install it.")
 		}
 	default:
 		res.Steps = append(res.Steps, "Eject the drive safely and leave USB mode (or put the card back in the Vita).",
 			"In VitaShell, open "+appRemote+" and press X to install it.")
 	}
-	if res.Installed && ft != nil && !ft.exists("ux0:app/"+r.TitleID+"/eboot.bin") {
+	if mode == "companion" && !ft.exists("ux0:app/"+r.TitleID+"/eboot.bin") {
 		res.Installed = false
 		res.Steps = append(res.Steps, "The Vita reported success but the app was not found. Restart the Vita and try again.")
 	}
@@ -344,9 +390,10 @@ func Run(ctx context.Context, r *release.Release, opt Options) (*Result, error) 
 			rc.Files[it.remote] = it.hash
 		}
 	}
-	writeReceipt(ctx, t, opt.Cache, rc)
-	for _, d := range cleanup {
-		os.RemoveAll(d)
+	if mode != "prom" || res.Installed {
+		if err := writeReceipt(ctx, t, opt.Cache, rc); err != nil {
+			res.Steps = append(res.Steps, "The install record could not be saved. The next update may copy more files.")
+		}
 	}
 	res.Seconds = time.Since(start).Seconds()
 	report(Progress{Phase: "done", Text: "Done", Done: res.Bytes, Total: res.Bytes, Files: res.Copied, FilesTotal: res.Copied})
@@ -526,7 +573,10 @@ func prepareInput(ctx context.Context, in *release.Input, releaseRoot string, op
 	case release.NeedFiles:
 		var out []item
 		for _, f := range listFiles(in.Path, in.Ext) {
-			st, _ := os.Stat(f)
+			st, err := os.Stat(f)
+			if err != nil {
+				return nil, nil, err
+			}
 			out = append(out, item{local: f, remote: strings.TrimSuffix(in.To, "/") + "/" + filepath.Base(f), size: st.Size(), onlyIfMissing: true})
 		}
 		return out, nil, nil
@@ -689,41 +739,42 @@ func send(ctx context.Context, t target, items []item, report func(Progress)) er
 		return it, true
 	}
 	errc := make(chan error, t.workers())
-	alive := int32(t.workers())
+	worker := func(w int) {
+		sent := 0
+		for {
+			it, ok := next()
+			if !ok {
+				return
+			}
+			current.Store(path.Base(it.remote))
+			err := t.put(ctx, w, it.local, it.remote, func(n int64) { atomic.AddInt64(&done, n) })
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				// An extra connection the Vita won't accept: hand the file
+				// back and let the other connections carry on.
+				if w > 0 && sent == 0 {
+					qmu.Lock()
+					queue = append([]item{it}, queue...)
+					qmu.Unlock()
+					return
+				}
+				errc <- fmt.Errorf("could not send %s: %w", path.Base(it.remote), err)
+				cancel()
+				return
+			}
+			sent++
+			atomic.AddInt32(&files, 1)
+		}
+	}
 	var wg sync.WaitGroup
 	for w := 0; w < t.workers(); w++ {
-		w := w
 		wg.Add(1)
-		go func() {
+		go func(w int) {
 			defer wg.Done()
-			sent := 0
-			for {
-				it, ok := next()
-				if !ok {
-					return
-				}
-				current.Store(path.Base(it.remote))
-				err := t.put(ctx, w, it.local, it.remote, func(n int64) { atomic.AddInt64(&done, n) })
-				if err != nil {
-					if ctx.Err() != nil {
-						return
-					}
-					// An extra connection the Vita won't accept: hand the file
-					// back and let the other connections carry on.
-					if w > 0 && sent == 0 && atomic.AddInt32(&alive, -1) > 0 {
-						qmu.Lock()
-						queue = append([]item{it}, queue...)
-						qmu.Unlock()
-						return
-					}
-					errc <- fmt.Errorf("could not send %s: %w", path.Base(it.remote), err)
-					cancel()
-					return
-				}
-				sent++
-				atomic.AddInt32(&files, 1)
-			}
-		}()
+			worker(w)
+		}(w)
 	}
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -758,6 +809,9 @@ func send(ctx context.Context, t target, items []item, report func(Progress)) er
 		}
 	}()
 	wg.Wait()
+	// An extra connection can hand a file back after every other
+	// worker has already seen an empty queue and exited.
+	worker(0)
 	close(stop)
 	<-stopped // no progress reports after send returns
 	select {

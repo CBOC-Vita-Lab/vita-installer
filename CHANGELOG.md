@@ -1,5 +1,17 @@
 # What's New
 
+## Version 2.2 — December 28, 2026
+
+**Only seeing the shader compiler for Super Mario Galaxy?** Update the installer and open the game again. You can now choose your Wii disc and optional HD textures even when the release only has a VPK, as happened with Galaxy 3.2.3.
+
+- **Disc selection:** Standalone Melee HD and Mario Strikers Charged VPKs get their game file controls too. When a game is already on your Vita, you can choose a disc image or an extracted folder instead of just a folder.
+- **VitAdhoc:** Add NES, WonderSwan and Sega cartridge games alongside Game Boy and SNES games.
+- **Infected:** Choose **Get** for the desktop build from your own US 1.02 PSP ISO. The installer asks before running the builder.
+- **Wi-Fi:** If the Vita refuses an extra connection, the installer finishes the remaining files on a working connection. If VitaShell doesn't confirm an install, check LiveArea before retrying. The installer no longer sends the install command over and over.
+- **Folder drops:** Interrupted or rejected folder uploads no longer leave partial copies behind on your computer.
+
+Already running the installer? Click **Update now** when it appears, or download the file for your computer below. No need to uninstall your games.
+
 ## Version 2.1 — November 7, 2026
 
 Your games' artwork stays up to date, on its own.
