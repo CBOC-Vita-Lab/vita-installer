@@ -13,7 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,8 +23,6 @@ import (
 	"github.com/CBOC-Vita-Lab/vita-installer/internal/sys"
 	"github.com/CBOC-Vita-Lab/vita-installer/internal/vita"
 )
-
-var groupPattern = regexp.MustCompile(`^[a-z0-9]{8,40}$`)
 
 // Server serves the page and its API on 127.0.0.1 behind a random token.
 type Server struct {
@@ -245,20 +243,12 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, name string) {
 			reply(w, a.Add(p))
 		}
 	case "upload":
-		s.upload(w, r)
-	case "uploaded":
-		// A dragged folder has arrived; use it like a chosen folder.
-		var b struct{ Group, Root, Item, Input string }
-		json.Unmarshal([]byte(body.Path), &b)
-		if !groupPattern.MatchString(b.Group) || !vita.SafeName(b.Root) {
-			reply(w, fmt.Errorf("unsafe folder"))
-			return
-		}
-		p := filepath.Join(a.cache, "uploads", b.Group, filepath.FromSlash(b.Root))
-		if b.Input != "" {
-			reply(w, a.SetInput(b.Item, b.Input, p))
+		if r.URL.Query().Has("folder") {
+			reply(w, s.uploadFolder(r))
+		} else if r.URL.Query().Has("group") {
+			reply(w, errors.New("refresh the installer page before dropping a folder"))
 		} else {
-			reply(w, a.Add(p))
+			s.upload(w, r)
 		}
 	case "input":
 		reply(w, a.SetInput(body.Item, body.Input, body.Path))
@@ -318,6 +308,90 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, name string) {
 	}
 }
 
+// Stream a whole folder in one request. Only this request owns the new
+// directory until Add or setInput accepts it, including on disconnect.
+func (s *Server) uploadFolder(r *http.Request) error {
+	q := r.URL.Query()
+	root := q.Get("folder")
+	count, err := strconv.Atoi(q.Get("count"))
+	if r.Method != "POST" || err != nil || count < 1 || !vita.SafeName(root) ||
+		strings.ContainsAny(root, "/\\") || root == "." || !filepath.IsLocal(root) {
+		return errors.New("invalid or empty folder")
+	}
+	reader, err := r.MultipartReader()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(s.App.cache, "uploads")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	group, err := os.MkdirTemp(dir, ".drop-")
+	if err != nil {
+		return err
+	}
+	accepted := false
+	defer func() {
+		if !accepted {
+			os.RemoveAll(group)
+		}
+	}()
+	// The separate metadata field preserves subdirectories, which browsers
+	// strip from filenames. Never buffer an entire disc in memory.
+	for i := 0; i < count; i++ {
+		meta, err := reader.NextPart()
+		if err != nil || meta.FormName() != "meta" {
+			return errors.New("incomplete folder upload")
+		}
+		var file struct {
+			Path           string
+			Size, Modified int64
+		}
+		if err := json.NewDecoder(io.LimitReader(meta, 65536)).Decode(&file); err != nil ||
+			!strings.HasPrefix(file.Path, root+"/") || !fs.ValidPath(file.Path) ||
+			!vita.SafeName(file.Path) || strings.Contains(file.Path, "\\") || !filepath.IsLocal(filepath.FromSlash(file.Path)) {
+			return errors.New("invalid file path in folder")
+		}
+		part, err := reader.NextPart()
+		if err != nil || part.FormName() != "file" {
+			return errors.New("incomplete folder upload")
+		}
+		dest := filepath.Join(group, filepath.FromSlash(file.Path))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		n, err := io.Copy(f, part)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return fmt.Errorf("could not read %s: %w", file.Path, err)
+		}
+		if n != file.Size {
+			return fmt.Errorf("incomplete file: %s", file.Path)
+		}
+		if file.Modified > 0 {
+			t := time.UnixMilli(file.Modified)
+			os.Chtimes(dest, t, t)
+		}
+	}
+	if _, err := reader.NextPart(); err != io.EOF {
+		return errors.New("unexpected end of folder upload")
+	}
+	p := filepath.Join(group, root)
+	if input := q.Get("input"); input != "" {
+		err = s.App.setInput(q.Get("item"), input, p, true)
+	} else {
+		err = s.App.Add(p)
+	}
+	accepted = err == nil
+	return err
+}
+
 // upload receives a dragged file. It is saved once in the cache, then used
 // like a chosen file.
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
@@ -329,34 +403,6 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	dir := filepath.Join(s.App.cache, "uploads")
 	dest := filepath.Join(dir, name)
-	// Part of a dragged folder: kept under its group with its relative path.
-	if group, rel := q.Get("group"), q.Get("rel"); group != "" {
-		if !groupPattern.MatchString(group) || !vita.SafeName(rel) {
-			reply(w, fmt.Errorf("unsafe file path"))
-			return
-		}
-		dest = filepath.Join(dir, group, filepath.FromSlash(rel))
-		os.MkdirAll(filepath.Dir(dest), 0o755)
-		f, err := os.Create(dest)
-		if err == nil {
-			_, err = io.Copy(f, r.Body)
-			if cerr := f.Close(); err == nil {
-				err = cerr
-			}
-		}
-		if err != nil {
-			reply(w, fmt.Errorf("could not read %s: %v", name, err))
-			return
-		}
-		if ms := q.Get("modified"); ms != "" {
-			var v int64
-			fmt.Sscan(ms, &v)
-			t := time.Unix(0, v*1e6)
-			os.Chtimes(dest, t, t)
-		}
-		reply(w, nil)
-		return
-	}
 	os.MkdirAll(dir, 0o755)
 	size := r.ContentLength
 	if st, err := os.Stat(dest); err == nil && size > 0 && st.Size() == size && q.Get("modified") != "" &&

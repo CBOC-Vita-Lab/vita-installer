@@ -103,4 +103,30 @@ func TestReleaseAssetsByContent(t *testing.T) {
 			t.Fatal("a file with the wrong checksum was accepted")
 		}
 	})
+	t.Run("missing release metadata does not hide the game input", func(t *testing.T) {
+		p := filepath.Join(tmp, "Galaxy.vpk")
+		if err := fakevita.MakeVPK(p, "SMGV00001", "Super Mario Galaxy", nil); err != nil {
+			t.Fatal(err)
+		}
+		files["Galaxy-Vita.vpk"], _ = os.ReadFile(p)
+		app := NewApp("2.2", t.TempDir(), t.TempDir())
+		rel := ghRelease{Tag: "v3.2.3", Assets: []asset{as("Galaxy-Vita.vpk", true), as("SHA256SUMS", false)}}
+		if err := app.addRelease(context.Background(), galaxyRepo, rel); err != nil {
+			t.Fatal(err)
+		}
+		app.bg.Wait()
+		it := app.st.Items[0]
+		if it.Status != "needs" || it.Tag != "v3.2.3" || len(it.Inputs) != 3 || it.Inputs[0].GameID != "RMGE01" || it.Inputs[0].Prepare[0].Step != "galaxy" {
+			t.Fatalf("unexpected Galaxy item: %+v", it)
+		}
+	})
+	t.Run("a mismatched release file cannot fall back to the app", func(t *testing.T) {
+		files["cboc-release.json"] = []byte(manifest)
+		files["different.vpk"] = append(append([]byte{}, vpk...), 0) // still a readable VPK, different digest
+		app := NewApp("2.2", t.TempDir(), t.TempDir())
+		rel := ghRelease{Tag: "v2", Assets: []asset{as("different.vpk", true), as("cboc-release.json", true)}}
+		if err := app.addRelease(context.Background(), "CBOC-Vita-Lab/test", rel); err == nil || len(app.st.Items) != 0 {
+			t.Fatal("accepted mismatched release")
+		}
+	})
 }

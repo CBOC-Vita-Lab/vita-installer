@@ -95,7 +95,14 @@ func inPlace(fs vitaFiles, in *release.Input, drive bool) bool {
 	case release.NeedWiiDisc, release.NeedGCDisc, release.NeedFolder:
 		if len(in.Prepare) > 0 {
 			b, err := fs.read(to+"/"+markerName, 256)
-			return err == nil && string(b) == PreparedTag(in)
+			if err != nil || string(b) != PreparedTag(in) {
+				return false
+			}
+			// A leftover marker alone doesn't make a playable Galaxy install.
+			if in.GameID == "RMGE01" {
+				return fs.exists(to+"/sys/fst.bin") && fs.exists(to+"/files")
+			}
+			return true
 		}
 		if in.Type == release.NeedFolder {
 			return false
@@ -105,6 +112,9 @@ func inPlace(fs vitaFiles, in *release.Input, drive bool) bool {
 			return false
 		}
 		if in.GameID != "" && !strings.EqualFold(string(boot[:6]), in.GameID) {
+			return false
+		}
+		if in.Type == release.NeedGCDisc && in.Revision != nil && (len(boot) < 8 || int(boot[7]) != *in.Revision) {
 			return false
 		}
 		for rel, want := range in.Verify {

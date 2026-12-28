@@ -89,6 +89,9 @@ func Dial(ctx context.Context, addr string, timeout time.Duration) (*Conn, error
 	return c, nil
 }
 
+// Abort interrupts a blocked command without writing another FTP command.
+func (c *Conn) Abort() { c.conn.Close() }
+
 // Close ends the session.
 func (c *Conn) Close() error {
 	c.conn.SetDeadline(time.Now().Add(time.Second))
@@ -360,9 +363,16 @@ func (c *Conn) Store(ctx context.Context, path string, r io.Reader, progress fun
 	if code != 150 && code != 125 {
 		return &Error{code, msg}
 	}
-	stop := make(chan struct{})
-	defer close(stop)
+	// The session is reused for the next file and PROM. Retire the
+	// cancellation watcher before the transfer context can be cancelled
+	// by the caller after a successful upload.
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	defer func() {
+		close(stop)
+		<-stopped
+	}()
 	go func() {
+		defer close(stopped)
 		select {
 		case <-ctx.Done():
 			dc.Close()

@@ -139,31 +139,64 @@ func unpack(path, work string) (string, error) {
 }
 
 func loadVPK(path string) ([]*Release, error) {
-	// A VPK sitting next to its own manifest is loaded with it.
-	for _, m := range []string{ManifestName, "cboc-release.json"} {
-		if _, err := os.Stat(filepath.Join(filepath.Dir(path), m)); err == nil {
-			if rs, err := loadFolder(filepath.Dir(path), filepath.Base(path)); err == nil {
-				for _, r := range rs {
-					if sameFile(r.VPK, path) {
-						return []*Release{r}, nil
-					}
-				}
-			}
-		}
-	}
 	app, err := vita.OpenVPK(path)
 	if err != nil {
 		return nil, err
 	}
-	r := &Release{ID: idFor(path), Name: app.Title, TitleID: app.TitleID, Version: app.Version, Source: filepath.Base(path), App: app, VPK: path, Root: filepath.Dir(path)}
-	r.addShaderNeed()
+	// Downloads may also contain another game's release file. Only apply
+	// a matching sidecar, and never retry a failed checksum as a bare app.
+	dir := filepath.Dir(path)
+	for _, name := range []string{ManifestName, "cboc-release.json"} {
+		m, err := readManifest(filepath.Join(dir, name))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if m.Build != nil && m.VPK == "" {
+			continue
+		}
+		if m.VPK == "" && m.TitleID == "" && m.VPKSHA256 == "" {
+			// A nameless manifest can only describe a single adjacent VPK.
+			files, err := os.ReadDir(dir)
+			if err != nil {
+				return nil, err
+			}
+			others := false
+			for _, f := range files {
+				if !f.IsDir() && strings.EqualFold(filepath.Ext(f.Name()), ".vpk") && f.Name() != filepath.Base(path) {
+					others = true
+					break
+				}
+			}
+			if others {
+				continue
+			}
+		}
+		if m.VPK != "" && !strings.EqualFold(filepath.Base(m.VPK), filepath.Base(path)) && m.TitleID != app.TitleID {
+			if m.VPKSHA256 == "" {
+				continue
+			}
+			sum, err := sha256File(path)
+			if err != nil || !strings.EqualFold(sum, m.VPKSHA256) {
+				continue
+			}
+		}
+		if m.VPK == "" && m.TitleID != "" && m.TitleID != app.TitleID {
+			continue
+		}
+		r, err := fromManifest(m, dir, path, filepath.Base(path))
+		if err != nil {
+			return nil, err
+		}
+		return []*Release{r}, nil
+	}
+	r, err := standalone(app, path, filepath.Base(path), false)
+	if err != nil {
+		return nil, err
+	}
 	return []*Release{r}, nil
-}
-
-func sameFile(a, b string) bool {
-	sa, err1 := os.Stat(a)
-	sb, err2 := os.Stat(b)
-	return err1 == nil && err2 == nil && os.SameFile(sa, sb)
 }
 
 var skipDirs = map[string]bool{".git": true, "node_modules": true, "__MACOSX": true, "src": true, "source": true, "native": true, "renderer": true, "licenses": true, "tests": true}
@@ -295,10 +328,10 @@ func loadFolder(root, source string) ([]*Release, error) {
 			}
 			continue
 		}
-		r := &Release{ID: idFor(v), Name: app.Title, TitleID: app.TitleID, Version: app.Version, Source: source, App: app, VPK: v, Root: filepath.Dir(v)}
-		r.Copies = defaultCopies(r.Root)
-		r.finish()
-		r.addShaderNeed()
+		r, err := standalone(app, v, source, true)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, r)
 	}
 	if len(out) == 0 {

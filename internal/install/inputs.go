@@ -236,6 +236,20 @@ func extOK(path string, exts []string) bool {
 
 // listFiles returns path itself, or matching files directly inside the folder.
 func listFiles(path string, exts []string) []string {
+	matches := func(p string) bool {
+		// A folder of Mega Drive games may also contain README.md.
+		if strings.EqualFold(filepath.Ext(p), ".md") && len(exts) > 0 && extOK(".gen", exts) {
+			f, err := os.Open(p)
+			if err != nil {
+				return false
+			}
+			defer f.Close()
+			var header [5]byte
+			_, err = f.ReadAt(header[:], 0x100)
+			return err == nil && (string(header[:4]) == "SEGA" || string(header[:]) == " SEGA")
+		}
+		return true
+	}
 	st, err := os.Stat(path)
 	if err != nil {
 		return nil
@@ -249,8 +263,11 @@ func listFiles(path string, exts []string) []string {
 	entries, _ := os.ReadDir(path)
 	var out []string
 	for _, e := range entries {
-		if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") && extOK(e.Name(), exts) {
-			out = append(out, filepath.Join(path, e.Name()))
+		p := filepath.Join(path, e.Name())
+		if !strings.HasPrefix(e.Name(), ".") && extOK(p, exts) {
+			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && matches(p) {
+				out = append(out, p)
+			}
 		}
 	}
 	return out

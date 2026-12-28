@@ -233,7 +233,7 @@ type ghRelease struct {
 }
 
 // addRelease picks what to download from a release by what the files are,
-// not only by their names: complete release ZIPs first, then the app with
+// not only by their names: desktop builders or complete ZIPs, then the app with
 // its release file, then the app alone. A file is checked after download,
 // and the next one is tried only when it turned out not to hold an app.
 func (a *App) addRelease(ctx context.Context, repo string, rel ghRelease) error {
@@ -297,33 +297,37 @@ func (a *App) addRelease(ctx context.Context, repo string, rel ghRelease) error 
 		return archives[i].Size > archives[j].Size
 	})
 	var err error = fmt.Errorf("the latest release of %s has no Vita app to download", repo)
-	try := func(as asset, extra *asset) bool {
-		err = a.fetch(ctx, as, rel.Tag, repo, rel.Tag, extra)
+	try := func(as asset) bool {
+		err = a.fetch(ctx, as, rel.Tag, repo, rel.Tag)
 		return err == nil || errors.As(err, new(*downloadError))
 	}
-	for _, as := range archives {
-		if try(as, nil) {
-			return err
-		}
+	// Infected also ships a shader-cache ZIP and a separate on-device
+	// build. Get should use its desktop recipe, not either of those.
+	if len(builders) > 0 {
+		return a.fetch(ctx, builders[0], rel.Tag, repo, rel.Tag)
 	}
-	// A release file that builds the app on the player's computer needs no app.
-	for _, m := range builders {
-		if try(m, nil) {
+	for _, as := range archives {
+		if try(as) || strings.HasSuffix(strings.ToLower(as.Name), "-install.zip") {
 			return err
 		}
 	}
 	// The app plus its release file, matched by checksum first.
 	if len(manifests) > 0 && len(apps)+len(unknown) > 0 {
+		var unmatched string
 		for _, m := range manifests {
 			if app := a.appFor(bodies[m.URL], append(append([]asset{}, apps...), unknown...)); app != nil {
-				if try(*app, &m) {
-					return err
-				}
+				return a.fetch(ctx, *app, rel.Tag, repo, rel.Tag, &m)
 			}
+			if strings.EqualFold(m.Name, release.ManifestName) || strings.EqualFold(m.Name, "cboc-release.json") {
+				unmatched = m.Name
+			}
+		}
+		if unmatched != "" {
+			return fmt.Errorf("could not match %s to a verified app. Try Get again or choose the complete install ZIP", unmatched)
 		}
 	}
 	for _, as := range append(append(apps, unknown...), sourceish...) {
-		if try(as, nil) {
+		if try(as) {
 			return err
 		}
 	}
@@ -336,14 +340,23 @@ var kitName = regexp.MustCompile(`(?i)-builder-(windows|win|mac|macos|darwin|lin
 
 // readSmall downloads a small release file (a release's description).
 func (a *App) readSmall(ctx context.Context, m asset) []byte {
-	req, _ := http.NewRequestWithContext(ctx, "GET", m.URL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", m.URL, nil)
+	if err != nil {
+		return nil
+	}
 	req.Header.Set("User-Agent", "cboc-vita-installer")
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil
 	}
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	resp.Body.Close()
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil
+	}
 	return b
 }
 
