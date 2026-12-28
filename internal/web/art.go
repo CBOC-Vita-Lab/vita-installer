@@ -100,11 +100,12 @@ func (a *App) findItem(id string) *Item {
 func (a *App) SetArt(ctx context.Context, itemID, slot, path, link, label string) error {
 	a.mu.Lock()
 	it := a.findItem(itemID)
+	busy := it != nil && (it.Status == "working" || it.Status == "queued")
 	a.mu.Unlock()
 	if it == nil {
 		return errors.New("that game is no longer in the list")
 	}
-	if it.Status == "working" || it.Status == "queued" {
+	if busy {
 		return errors.New("wait until the installation finishes")
 	}
 	s := a.loadArt(it.TitleID)
@@ -275,7 +276,7 @@ func (a *App) systemsFor(itemID string) []string {
 			switch in.Type {
 			case release.NeedWiiDisc:
 				out = append(out, "Nintendo - Wii")
-			case release.NeedGCDisc:
+			case release.NeedGCDisc, release.NeedParty:
 				out = append(out, "Nintendo - GameCube")
 			case release.NeedPSPISO:
 				out = append(out, "Sony - PlayStation Portable")

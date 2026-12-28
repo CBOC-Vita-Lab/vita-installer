@@ -22,7 +22,7 @@ func TestRealRelease(t *testing.T) {
 	r := load(t, relPath)
 	for _, in := range r.Inputs {
 		switch in.Type {
-		case "wii-disc", "gc-disc", "psp-iso":
+		case "wii-disc", "gc-disc", "psp-iso", "nhl-game", "party-disc":
 			CheckInput(in, disc)
 		case "shader-compiler":
 			CheckInput(in, os.Getenv("VITA_E2E_SHADER"))
@@ -60,9 +60,12 @@ func TestRealRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("already on the Vita: installed=%v inputs=%v", p.Installed, p.Inputs)
-	for id, ok := range p.Inputs {
-		if !ok {
-			t.Errorf("input %s not recognised on the Vita", id)
+	if !p.Installed || !p.Same {
+		t.Error("installed build not recognised")
+	}
+	for _, in := range r.Inputs {
+		if !in.Optional && !p.Inputs[in.ID] {
+			t.Errorf("input %s not recognised on the Vita", in.ID)
 		}
 	}
 }

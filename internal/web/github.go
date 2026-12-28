@@ -82,6 +82,7 @@ func (a *App) CheckOnline(ctx context.Context) {
 	if err := getJSON(ctx, "https://raw.githubusercontent.com/"+Repo+"/main/internal/web/catalog.json", &cat); err == nil && len(cat) > 0 {
 		a.update(func(s *State) { s.Catalog = cat })
 	}
+	a.background(func() { a.discover(ctx, "https://api.github.com/repos/") })
 	var rel struct {
 		Tag    string  `json:"tag_name"`
 		HTML   string  `json:"html_url"`
@@ -196,6 +197,10 @@ var repoPattern = regexp.MustCompile(`^(?:https?://)?(?:www\.)?github\.com/([A-Z
 
 // AddURL downloads a release from a GitHub repository or a direct link.
 func (a *App) AddURL(ctx context.Context, raw string) error {
+	if err := a.beginLoad(); err != nil {
+		return err
+	}
+	defer a.endLoad()
 	raw = strings.TrimSpace(raw)
 	repoName, tagName := "", ""
 	if m := downloadPattern.FindStringSubmatch(raw); m != nil {
@@ -228,8 +233,10 @@ type asset struct {
 }
 
 type ghRelease struct {
-	Tag    string  `json:"tag_name"`
-	Assets []asset `json:"assets"`
+	Draft      bool    `json:"draft"`
+	Prerelease bool    `json:"prerelease"`
+	Tag        string  `json:"tag_name"`
+	Assets     []asset `json:"assets"`
 }
 
 // addRelease picks what to download from a release by what the files are,
@@ -305,6 +312,12 @@ func (a *App) addRelease(ctx context.Context, repo string, rel ghRelease) error 
 	// build. Get should use its desktop recipe, not either of those.
 	if len(builders) > 0 {
 		return a.fetch(ctx, builders[0], rel.Tag, repo, rel.Tag)
+	}
+	if len(manifests) == 1 {
+		m := manifests[0]
+		if app := compactApp(repo, m, bodies[m.URL], apps); app != nil {
+			return a.fetch(ctx, *app, rel.Tag, repo, rel.Tag, &m)
+		}
 	}
 	for _, as := range archives {
 		if try(as) || strings.HasSuffix(strings.ToLower(as.Name), "-install.zip") {
@@ -494,37 +507,54 @@ func (a *App) refreshLibrary() {
 			games = append(games, g)
 		}
 	}
-	a.update(func(s *State) { s.Library = games })
-	if v != nil {
+	current := false
+	a.update(func(s *State) {
+		current = s.Vita == v && s.Drive == drive
+		if current {
+			s.Library = games
+		}
+	})
+	if current && v != nil {
 		a.refreshArtAuto(rs)
 	}
 }
 
 func (a *App) download(ctx context.Context, u, dest, name, digest string) error {
-	if err := a.downloadOnce(ctx, u, dest, name); err != nil {
-		return err
+	want := strings.TrimPrefix(strings.ToLower(digest), "sha256:")
+	if len(want) == 64 && matchesDigest(dest, want) {
+		return nil
 	}
-	if want := strings.TrimPrefix(strings.ToLower(digest), "sha256:"); len(want) == 64 {
-		f, err := os.Open(dest)
-		if err != nil {
-			return err
-		}
-		h := sha256.New()
-		io.Copy(h, f)
-		f.Close()
-		if hex.EncodeToString(h.Sum(nil)) != want {
-			os.Remove(dest)
-			return fmt.Errorf("%s was damaged on the way (checksum mismatch). Try again", name)
-		}
+	return a.downloadChecked(ctx, u, dest, name, want)
+}
+
+func matchesDigest(path, want string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
 	}
-	return nil
+	defer f.Close()
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	return err == nil && hex.EncodeToString(h.Sum(nil)) == want
 }
 
 func (a *App) downloadOnce(ctx context.Context, u, dest, name string) error {
-	req, _ := http.NewRequestWithContext(ctx, "GET", u, nil)
+	return a.downloadChecked(ctx, u, dest, name, "")
+}
+
+func (a *App) downloadChecked(ctx context.Context, u, dest, name, want string) error {
+	// Time out a stalled download, not a large one that's making progress.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	const stall = 90 * time.Second
+	timer := time.AfterFunc(stall, cancel)
+	defer timer.Stop()
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	if err != nil {
+		return err
+	}
 	req.Header.Set("User-Agent", "cboc-vita-installer")
-	client := &http.Client{Timeout: 0}
-	resp, err := client.Do(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("download failed: %v", err)
 	}
@@ -532,14 +562,14 @@ func (a *App) downloadOnce(ctx context.Context, u, dest, name string) error {
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("download failed (HTTP %d)", resp.StatusCode)
 	}
-	if st, err := os.Stat(dest); err == nil && resp.ContentLength > 0 && st.Size() == resp.ContentLength {
-		return nil // already downloaded
-	}
-	tmp := dest + ".part"
-	f, err := os.Create(tmp)
+	timer.Reset(stall)
+	f, err := os.CreateTemp(filepath.Dir(dest), ".download-*")
 	if err != nil {
 		return err
 	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	h := sha256.New()
 	total := resp.ContentLength
 	if total < 0 {
 		total = 0
@@ -552,9 +582,12 @@ func (a *App) downloadOnce(ctx context.Context, u, dest, name string) error {
 	for {
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
+			timer.Reset(stall)
+			if len(want) == 64 {
+				h.Write(buf[:n])
+			}
 			if _, err := f.Write(buf[:n]); err != nil {
 				f.Close()
-				os.Remove(tmp)
 				return err
 			}
 			done += int64(n)
@@ -573,11 +606,14 @@ func (a *App) downloadOnce(ctx context.Context, u, dest, name string) error {
 		}
 		if rerr != nil {
 			f.Close()
-			os.Remove(tmp)
 			return fmt.Errorf("download failed: %v", rerr)
 		}
 	}
-	f.Close()
-	os.Remove(dest)
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if len(want) == 64 && hex.EncodeToString(h.Sum(nil)) != want {
+		return fmt.Errorf("%s was damaged on the way (checksum mismatch). Try again", name)
+	}
 	return os.Rename(tmp, dest)
 }

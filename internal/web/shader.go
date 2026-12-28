@@ -46,10 +46,13 @@ const sharkOpenIt = "On your Vita, open ShaRKBR33D once and follow it (it needs 
 // refreshShader looks at the Vita and updates what the page shows.
 func (a *App) refreshShader(ctx context.Context) {
 	a.mu.Lock()
-	v, drive := a.st.Vita, a.st.Drive
+	v, drive, id := a.st.Vita, a.st.Drive, a.refreshID
 	a.mu.Unlock()
 	st := install.CheckShader(ctx, v, drive)
 	a.update(func(s *State) {
+		if s.Job != nil || s.Vita != v || s.Drive != drive || id != a.refreshID {
+			return
+		}
 		msg := ""
 		switch {
 		case st.Present:
@@ -80,18 +83,16 @@ func (a *App) CheckShader(ctx context.Context) error {
 	a.refreshItems()
 	a.mu.Lock()
 	st := a.st.Shader
+	changed := a.st.Vita != v || a.st.Drive != drive || a.st.Job != nil
 	a.mu.Unlock()
 	switch {
-	case st == nil || !st.Known:
+	case changed || st == nil || !st.Known:
 		return errors.New("could not look at your Vita. Keep VitaShell open and try again")
 	case st.Present:
-		a.update(func(s *State) { s.Shader.Message = "" })
 		a.notice("Your Vita has the shader compiler now.", false)
 	case st.Damaged:
-		a.update(func(s *State) { s.Shader.Message = shaderDamaged })
 		a.notice(shaderDamaged, true)
 	case st.Helper:
-		a.update(func(s *State) { s.Shader.Message = sharkOpenIt })
 		a.notice("Not there yet. "+sharkOpenIt, false)
 	default:
 		a.notice("Your Vita doesn't have the shader compiler yet.", true)
@@ -103,47 +104,47 @@ func (a *App) CheckShader(ctx context.Context) error {
 // the background with the same progress sheet as an install.
 func (a *App) PrepareShader() error {
 	a.mu.Lock()
-	if a.st.Job != nil || a.st.Task != nil {
+	if a.loading || a.st.Job != nil || a.st.Task != nil {
 		a.mu.Unlock()
 		return errors.New("wait until the current job is finished")
 	}
 	v, drive := a.st.Vita, a.st.Drive
-	a.mu.Unlock()
 	if v == nil && drive == "" {
+		a.mu.Unlock()
 		return errors.New("connect your Vita first")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	a.cancelJob = cancel
-	a.update(func(s *State) {
-		s.Job = &Job{Name: "ShaRKBR33D", Count: 1, Progress: install.Progress{Phase: "prepare", Text: "Looking up ShaRKBR33D", ETA: -1}}
-		s.Notice = ""
-	})
-	go func() {
+	ctx, cancel := a.startJobLocked(&Job{Name: "ShaRKBR33D", Count: 1, Progress: install.Progress{Phase: "prepare", Text: "Looking up ShaRKBR33D", ETA: -1}})
+	a.mu.Unlock()
+	a.background(func() {
 		defer cancel()
 		res, err := a.installShark(ctx, v, drive)
-		a.update(func(s *State) { s.Job = nil })
-		if err != nil {
-			if ctx.Err() != nil {
-				a.notice("Stopped.", true)
-			} else {
-				a.notice(friendly(err), true)
-			}
-			return
-		}
-		msg := sharkOpenIt
-		if !res.Installed && len(res.Steps) > 0 {
-			msg = strings.Join(res.Steps, " ") + " Then " + strings.ToLower(msg[:1]) + msg[1:]
-		}
 		a.update(func(s *State) {
+			s.Job, a.cancelJob = nil, nil
+			if s.Vita != v || s.Drive != drive {
+				return
+			}
+			if err != nil {
+				s.Notice, s.NoticeBad = friendly(err), true
+				if ctx.Err() != nil {
+					s.Notice = "Stopped."
+				}
+				return
+			}
+			msg := sharkOpenIt
+			if !res.Installed && len(res.Steps) > 0 {
+				msg = strings.Join(res.Steps, " ") + " Then " + strings.ToLower(msg[:1]) + msg[1:]
+			}
 			st := install.ShaderStatus{Known: v != nil, Helper: true}
 			if s.Shader != nil {
 				st.Present = s.Shader.Present
 			}
 			s.Shader = &ShaderState{ShaderStatus: st, Message: msg}
+			s.Notice, s.NoticeBad = "ShaRKBR33D is on your Vita. "+msg, false
 		})
-		a.notice("ShaRKBR33D is on your Vita. "+msg, false)
+		// Reserving the job invalidated any checks still in flight,
+		// including when the lookup failed or the player cancelled.
 		a.refreshItems()
-	}()
+	})
 	return nil
 }
 

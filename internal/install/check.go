@@ -3,6 +3,7 @@ package install
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -26,12 +27,14 @@ type Present struct {
 // vitaFiles reads a few things from the Vita, over FTP or from a drive.
 type vitaFiles interface {
 	exists(path string) bool
+	size(path string) (int64, bool, error)
 	read(path string, limit int64) ([]byte, error)
 }
 
 type ftpFiles struct{ c *ftp.Conn }
 
-func (f ftpFiles) exists(p string) bool { ok, _ := f.c.Exists(p); return ok }
+func (f ftpFiles) exists(p string) bool               { ok, _ := f.c.Exists(p); return ok }
+func (f ftpFiles) size(p string) (int64, bool, error) { return f.c.Size(p) }
 func (f ftpFiles) read(p string, limit int64) ([]byte, error) {
 	return f.c.Retrieve(p, limit)
 }
@@ -39,6 +42,23 @@ func (f ftpFiles) read(p string, limit int64) ([]byte, error) {
 type driveFiles struct{ d *driveTarget }
 
 func (f driveFiles) exists(p string) bool { return f.d.exists(p) }
+func (f driveFiles) size(p string) (int64, bool, error) {
+	lp, err := f.d.local(p)
+	if err != nil {
+		return 0, false, err
+	}
+	st, err := os.Stat(lp)
+	if os.IsNotExist(err) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if !st.Mode().IsRegular() {
+		return 0, false, nil
+	}
+	return st.Size(), true, nil
+}
 func (f driveFiles) read(p string, limit int64) ([]byte, error) {
 	lp, err := f.d.local(p)
 	if err != nil {
@@ -71,11 +91,21 @@ func Check(ctx context.Context, v *device.Vita, drive string, r *release.Release
 	}
 	p := &Present{Inputs: map[string]bool{}}
 	p.Installed = fs.exists("ux0:app/" + r.TitleID + "/eboot.bin")
-	if b, err := fs.read(receiptPath(r.TitleID), 4<<20); err == nil && p.Installed {
-		p.Receipt = parseReceipt(b)
-		p.Same = p.Receipt != nil && p.Receipt.Build == buildHash(r)
+	var record *Receipt
+	if b, err := fs.read(receiptPath(r.TitleID), 4<<20); err == nil {
+		if saved := parseReceipt(b); saved != nil && saved.TitleID == r.TitleID {
+			record = saved
+			if p.Installed {
+				p.Receipt = saved
+				p.Same = saved.Build == buildHash(r)
+			}
+		}
 	}
 	for _, in := range r.Inputs {
+		if in.Type == release.NeedParty || in.Type == release.NeedNHL {
+			p.Inputs[in.ID] = portInPlace(fs, in, record)
+			continue
+		}
 		p.Inputs[in.ID] = inPlace(fs, in, drive != "")
 	}
 	return p, nil
@@ -107,6 +137,12 @@ func inPlace(fs vitaFiles, in *release.Input, drive bool) bool {
 		if in.Type == release.NeedFolder {
 			return false
 		}
+		// Melee also accepts a manually copied ISO. An extracted tree
+		// takes priority, so don't hide a broken one behind an ISO.
+		if in.Type == release.NeedGCDisc && in.GameID == "GALE01" && to == "ux0:data/melee-hd/game" &&
+			in.Revision != nil && *in.Revision == 2 && len(in.Verify) == 0 && !fs.exists(to) {
+			return meleeISOInPlace(fs, drive)
+		}
 		boot, err := fs.read(to+"/sys/boot.bin", 64)
 		if err != nil || len(boot) < 6 || !fs.exists(to+"/files") {
 			return false
@@ -130,6 +166,42 @@ func inPlace(fs vitaFiles, in *release.Input, drive bool) bool {
 		return true
 	}
 	return false
+}
+
+// Check only a stock-size disc and its header. A trimmed image can be
+// playable but we can't establish completeness from a short FTP read.
+func meleeISOInPlace(fs vitaFiles, drive bool) bool {
+	paths := []string{"ux0:data/melee-hd/GALE01.iso", "ux0:data/melee/GALE01.iso"}
+	if !drive {
+		if fs.exists("uma0:data/melee-hd/game") || fs.exists("imc0:data/melee-hd/game") {
+			return false
+		}
+		paths = []string{paths[0], "uma0:data/melee-hd/GALE01.iso", "imc0:data/melee-hd/GALE01.iso", paths[1], "uma0:data/melee/GALE01.iso"}
+	}
+	for _, p := range paths {
+		size, found, err := fs.size(p)
+		if err != nil {
+			return false
+		}
+		if !found {
+			continue
+		}
+		if size != 1459978240 {
+			return false
+		}
+		h, err := fs.read(p, 0x440)
+		return err == nil && stockMeleeISO(h, size)
+	}
+	return false
+}
+
+func stockMeleeISO(h []byte, size int64) bool {
+	if size != 1459978240 || len(h) != 0x440 || string(h[:6]) != "GALE01" || h[7] != 2 || binary.BigEndian.Uint32(h[0x1c:]) != 0xc2339f3d {
+		return false
+	}
+	offset := int64(binary.BigEndian.Uint32(h[0x424:]))
+	length := int64(binary.BigEndian.Uint32(h[0x428:]))
+	return offset >= 0x440 && length >= 12 && length <= 16<<20 && offset+length <= size
 }
 
 // markerName is written next to prepared game data once it is all on the Vita.

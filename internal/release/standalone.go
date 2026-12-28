@@ -19,6 +19,8 @@ func standalone(app *vita.App, path, source string, folder bool) (*Release, erro
 		recipe.RequiredInputs = []cbocInput{{ID: "game", Kind: kind}, {ID: "shader", Kind: "shader-compiler"}}
 	}
 	switch app.TitleID {
+	case "MP4V00001", "MP5V00001", "NHL300001":
+		// The schema-1 defaults below also work without a sidecar.
 	case "SMGV00001":
 		disc("galaxy-disc", "ux0:data/smg/game")
 	case "MSCN00003":
@@ -52,14 +54,17 @@ func standalone(app *vita.App, path, source string, folder bool) (*Release, erro
 		r.addShaderNeed()
 		return r, nil
 	}
+	m, err := recipe.manifest()
+	if err != nil {
+		return nil, err
+	}
+	if m.Notes != "" {
+		r.Notes = m.Notes
+	}
 	// Known ports use only the chosen files, never unrelated data/ or
 	// ux0/ folders next to a bare VPK in Downloads.
 	if folder && len(defaultCopies(r.Root)) > 0 {
 		r.Notes = strings.TrimSpace(r.Notes + " This folder has extra data but no install instructions. Only the app and the files you select will be installed.")
-	}
-	m, err := recipe.manifest()
-	if err != nil {
-		return nil, err
 	}
 	for _, n := range m.Needs {
 		r.Inputs = append(r.Inputs, &Input{Need: n, Auto: true})
