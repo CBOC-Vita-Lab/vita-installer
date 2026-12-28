@@ -1,5 +1,13 @@
 # What's New
 
+## Version 2.3.1 — December 28, 2026
+
+**Missing a game or an update?** If GitHub temporarily limits release searches, the installer now checks CBOC's public release downloads and verifies them against the published checksums.
+
+**Other developers' games work too.** Paste a direct GitHub download link to get that specific VPK or ZIP, including links to the latest version. Local VPKs, ZIPs and release folders work without a catalog entry.
+
+Coming from 2.2 or earlier? This includes 2.3's smaller downloads, direct disc transfers and new game support. If your old installer can't find the update, download the file for your computer below.
+
 ## Version 2.3 — December 28, 2026
 
 **Smaller downloads and fewer repeat transfers.** When a supported release includes a verified app and matching setup file, **Get** can skip the full source ZIP. The installer checks cached downloads before using them again.

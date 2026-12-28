@@ -70,6 +70,9 @@ func getJSON(ctx context.Context, u string, v interface{}) error {
 	if resp.StatusCode == 404 {
 		return errors.New("not found")
 	}
+	if resp.StatusCode == 429 || resp.StatusCode == 403 && resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		return errRateLimit
+	}
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("GitHub answered %d", resp.StatusCode)
 	}
@@ -83,16 +86,16 @@ func (a *App) CheckOnline(ctx context.Context) {
 		a.update(func(s *State) { s.Catalog = cat })
 	}
 	a.background(func() { a.discover(ctx, "https://api.github.com/repos/") })
-	var rel struct {
-		Tag    string  `json:"tag_name"`
-		HTML   string  `json:"html_url"`
-		Assets []asset `json:"assets"`
-	}
 	feed := "https://api.github.com/repos/" + Repo + "/releases/latest"
+	var rel ghRelease
+	var err error
 	if f := os.Getenv("CBOC_UPDATE_FEED"); f != "" { // for testing updates
 		feed = f
+		err = getJSON(ctx, feed, &rel)
+	} else {
+		rel, err = lookupRelease(ctx, feed, Repo, "")
 	}
-	if err := getJSON(ctx, feed, &rel); err != nil || !newer(rel.Tag, a.st.Version) {
+	if err != nil || !newer(rel.Tag, a.st.Version) {
 		return
 	}
 	version := strings.TrimPrefix(rel.Tag, "v")
@@ -195,6 +198,14 @@ func newer(tag, current string) bool {
 
 var repoPattern = regexp.MustCompile(`^(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/releases/tag/([^/?#]+))?(?:[/?#].*)?$`)
 
+// A direct link names a specific file, even on repos with many apps.
+func releasePage(raw string) []string {
+	if strings.Contains(raw, "/releases/download/") || strings.Contains(raw, "/releases/latest/download/") {
+		return nil
+	}
+	return repoPattern.FindStringSubmatch(raw)
+}
+
 // AddURL downloads a release from a GitHub repository or a direct link.
 func (a *App) AddURL(ctx context.Context, raw string) error {
 	if err := a.beginLoad(); err != nil {
@@ -206,18 +217,17 @@ func (a *App) AddURL(ctx context.Context, raw string) error {
 	if m := downloadPattern.FindStringSubmatch(raw); m != nil {
 		repoName, tagName = m[1]+"/"+m[2], m[3]
 	}
-	if m := repoPattern.FindStringSubmatch(raw); m != nil && !strings.Contains(raw, "/releases/download/") {
+	if m := releasePage(raw); m != nil {
 		owner, repo, tag := m[1], m[2], m[3]
 		api := "https://api.github.com/repos/" + owner + "/" + repo + "/releases/latest"
 		if tag != "" {
 			api = "https://api.github.com/repos/" + owner + "/" + repo + "/releases/tags/" + url.PathEscape(tag)
 		}
-		var rel ghRelease
 		a.update(func(s *State) { s.Task = &Task{Text: "Looking up " + repo} })
-		err := getJSON(ctx, api, &rel)
+		rel, err := lookupRelease(ctx, api, owner+"/"+repo, tag)
 		a.update(func(s *State) { s.Task = nil })
 		if err != nil {
-			return fmt.Errorf("could not find a release of %s/%s on GitHub", owner, repo)
+			return fmt.Errorf("could not load %s/%s: %w", owner, repo, err)
 		}
 		return a.addRelease(ctx, owner+"/"+repo, rel)
 	}
@@ -233,6 +243,7 @@ type asset struct {
 }
 
 type ghRelease struct {
+	HTML       string  `json:"html_url"`
 	Draft      bool    `json:"draft"`
 	Prerelease bool    `json:"prerelease"`
 	Tag        string  `json:"tag_name"`
@@ -468,13 +479,23 @@ func (a *App) latest(ctx context.Context, repo string) string {
 	}
 	c, ok := a.tags[repo]
 	a.mu.Unlock()
-	if ok && time.Since(c.at) < 15*time.Minute {
+	ttl := 15 * time.Minute
+	if c.tag == "" {
+		ttl = time.Minute
+	}
+	if ok && time.Since(c.at) < ttl {
 		return c.tag
 	}
 	var rel struct {
 		Tag string `json:"tag_name"`
 	}
-	getJSON(ctx, "https://api.github.com/repos/"+repo+"/releases/latest", &rel) // private or missing: no answer
+	err := getJSON(ctx, "https://api.github.com/repos/"+repo+"/releases/latest", &rel)
+	if errors.Is(err, errRateLimit) {
+		rel.Tag, _ = publicTag(ctx, repo)
+	}
+	if rel.Tag == "" && c.tag != "" {
+		return c.tag
+	}
 	a.mu.Lock()
 	a.tags[repo] = latestTag{rel.Tag, time.Now()}
 	a.mu.Unlock()

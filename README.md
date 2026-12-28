@@ -10,7 +10,11 @@ Putting a game on a PS Vita used to mean FTP apps, folder hunting and a lot of g
 
 <p align="center"><b><a href="https://github.com/CBOC-Vita-Lab/vita-installer/releases/latest">Download the latest version</a></b> · <a href="#how-to-use-it">How to use it</a> · <a href="CHANGELOG.md">What's new</a> · <a href="#help">Help</a></p>
 
-## New In Version 2.3
+## New In Version 2.3.1
+
+**Bring any Vita homebrew.** The CBOC list is a shortcut, not a requirement. Drop another developer's VPK, open a release ZIP or folder, or paste a GitHub link. If a port needs extra game data, follow its guide unless it includes [installer instructions](docs/release-format.md). A VPK alone can't tell the installer how to convert every game's data.
+
+If GitHub temporarily limits searches, the installer can still find CBOC releases through their public download pages. For other projects, paste the direct VPK or ZIP link instead.
 
 **Less to download, less to copy.** For supported games, **Get** now downloads the checked VPK and its setup file instead of the entire source ZIP. The installer checks its cached copy before downloading again. Open it again after a new game launches to refresh the catalog.
 
@@ -143,9 +147,9 @@ Already have the file? Press **Choose** instead, and pick `libshacccg.suprx`, or
 
 | File | What it is |
 | --- | --- |
-| `CBOC-Vita-Installer-2.3-mac.zip` | The Mac app, for Intel and Apple Silicon |
-| `CBOC-Vita-Installer-2.3-windows-x64.exe` / `-x86.exe` / `-arm64.exe` | Windows: most PCs, older or 32-bit PCs, and ARM PCs |
-| `CBOC-Vita-Installer-2.3-linux-amd64.tar.gz` / `-arm64.tar.gz` | Linux |
+| `CBOC-Vita-Installer-2.3.1-mac.zip` | The Mac app, for Intel and Apple Silicon |
+| `CBOC-Vita-Installer-2.3.1-windows-x64.exe` / `-x86.exe` / `-arm64.exe` | Windows: most PCs, older or 32-bit PCs, and ARM PCs |
+| `CBOC-Vita-Installer-2.3.1-linux-amd64.tar.gz` / `-arm64.tar.gz` | Linux |
 | `SHA256SUMS.txt` | Checksums, if you want to check your download |
 
 ## For Developers
@@ -154,7 +158,7 @@ Already have the file? Press **Choose** instead, and pick `libshacccg.suprx`, or
 | --- | --- |
 | [Ideas for later](docs/ROADMAP.md) | Features we'd like to add, such as custom loading screens |
 | [Release format](docs/release-format.md) | How a Vita release tells the installer what it needs, including converting the player's files |
-| Build and test | `go test ./...`, then `scripts/build.sh 2.3` (Go 1.20.14) |
+| Build and test | `go test ./...`, then `scripts/build.sh 2.3.1` (Go 1.20.14) |
 
 The app is one Go program with a plain HTML page in `ui/`. The code is in `internal/`.
 
